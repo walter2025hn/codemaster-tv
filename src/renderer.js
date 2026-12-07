@@ -5,15 +5,16 @@ const message=document.getElementById('activationMessage');
 const grid=document.getElementById('catalogGrid');
 const video=document.getElementById('videoPlayer');
 let entries=[];
-let activeSection='Inicio';
+let activeSection=localStorage.getItem('cm_last_section')||'Inicio';
+let backBusy=false;
 let favorites=new Set(JSON.parse(localStorage.getItem('cm_favorites')||'[]'));
 let hls=null;
 let apiBase=localStorage.getItem('cm_api_base')||'';
 let deviceInfo=null;
 
 const $=id=>document.getElementById(id);
-function showActivation(){catalogView.classList.add('hidden');activationView.classList.remove('hidden');$('pageName').textContent='Activación';}
-function showCatalog(section='Inicio'){activeSection=section;activationView.classList.add('hidden');catalogView.classList.remove('hidden');$('pageName').textContent=section;$('catalogTitle').textContent=section;$('catalogHint').textContent=entries.length?entries.length+' elementos cargados':'Esperando una lista asignada o importada.';renderCatalog();}
+function showActivation(){catalogView.classList.add('hidden');activationView.classList.remove('hidden');$('pageName').textContent='Activación';localStorage.setItem('cm_last_section','Activación');}
+function showCatalog(section='Inicio'){activeSection=section;localStorage.setItem('cm_last_section',section);activationView.classList.add('hidden');catalogView.classList.remove('hidden');$('pageName').textContent=section;$('catalogTitle').textContent=section;$('catalogHint').textContent=entries.length?entries.length+' elementos cargados':'Esperando una lista asignada desde el administrador.';document.querySelectorAll('.nav-item[data-view]').forEach(x=>x.classList.toggle('active',({'Inicio':'home','Películas':'movies','Series':'series','TV en vivo':'live','Favoritos':'favorites'})[section]===x.dataset.view));renderCatalog();}
 function normalizeUrl(url){try{const u=new URL(url);return ['http:','https:'].includes(u.protocol)?u.href:null;}catch{return null;}}
 function parseM3U(text){
  const lines=text.replace(/^\uFEFF/,'').split(/\r?\n/);const result=[];let meta=null;
@@ -27,7 +28,7 @@ function renderCatalog(){
  const q=($('catalogSearch')?.value||'').toLowerCase().trim();
  const sectionWords={Películas:['movie','pelicula','película','film','vod'],Series:['series','serie','season'], 'TV en vivo':['live','tv','canal','channel','deportes','sports']};const words=sectionWords[activeSection]||[];const sectionItems=words.length?entries.filter(x=>words.some(w=>(x.group+' '+x.name).toLowerCase().includes(w))):entries;const source=activeSection==='Favoritos'?entries.filter(x=>favorites.has(x.url)):sectionItems;const filtered=source.filter(x=>(x.name+' '+x.group).toLowerCase().includes(q));
  grid.innerHTML='';
- if(!filtered.length){grid.innerHTML='<div class="empty-state"><div class="empty-icon">▧</div><h3>'+ (entries.length?'No encontramos resultados':'Tu catálogo está esperando')+'</h3><p>'+(entries.length?'Prueba con otro término de búsqueda.':'Importa una lista M3U autorizada o conecta la API para recibir la lista asignada desde el panel.')+'</p></div>';return;}
+ if(!filtered.length){grid.innerHTML='<div class="empty-state"><div class="empty-icon">▧</div><h3>'+ (entries.length?'No encontramos resultados':'Tu catálogo está esperando')+'</h3><p>'+(entries.length?'Prueba con otro término de búsqueda.':'Activa tu dispositivo para recibir la lista asignada por el administrador.')+'</p></div>';return;}
  for(const item of filtered){
   const card=document.createElement('div');card.className='media-card';
   const art=document.createElement('div');art.className='media-art';
@@ -49,8 +50,6 @@ function playItem(item){
 }
 $('closePlayer').addEventListener('click',()=>{$('playerModal').classList.add('hidden');stopPlayback();});
 $('playerModal').addEventListener('click',e=>{if(e.target===$('playerModal')){$('playerModal').classList.add('hidden');stopPlayback();}});
-$('importPlaylist').addEventListener('click',()=>$('playlistFile').click());
-$('playlistFile').addEventListener('change',async e=>{const file=e.target.files?.[0];if(!file)return;try{const text=await file.text();entries=parseM3U(text);localStorage.setItem('cm_local_m3u',text);showCatalog('Inicio');$('catalogHint').textContent=entries.length+' elementos importados';}catch{$('catalogHint').textContent='No se pudo leer el archivo';}e.target.value='';});
 $('catalogSearch').addEventListener('input',renderCatalog);
 document.querySelectorAll('.nav-item[data-view]').forEach(button=>button.addEventListener('click',()=>{document.querySelectorAll('.nav-item[data-view]').forEach(x=>x.classList.remove('active'));button.classList.add('active');const view=button.dataset.view;showCatalog(view==='live'?'TV en vivo':view==='movies'?'Películas':view==='series'?'Series':view==='favorites'?'Favoritos':'Inicio');}));
 async function apiRequest(path,options={}){if(!apiBase)throw new Error('Falta configurar la dirección del servidor.');const response=await fetch(apiBase.replace(/\/$/,'')+path,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||'Error de conexión con el servidor');return data;}
@@ -73,5 +72,21 @@ activationInput.addEventListener('keydown',e=>{if(e.key==='Enter')requestActivat
 $('activateTop').addEventListener('click',showActivation);$('openActivation').addEventListener('click',showActivation);
 $('syncButton').addEventListener('click',async()=>{try{await syncFromServer();$('catalogHint').textContent='Lista sincronizada correctamente';}catch(e){$('catalogHint').textContent=e.message;}});
 $('settingsButton').addEventListener('click',()=>{const value=prompt('Dirección HTTPS de la API de CodeMaster TV:',apiBase);if(value!==null){const clean=value.trim().replace(/\/$/,'');if(clean&&!/^https:\/\//i.test(clean)){message.textContent='Por seguridad, la API debe usar HTTPS.';return;}apiBase=clean;localStorage.setItem('cm_api_base',apiBase);message.textContent='Dirección del servidor guardada.';showActivation();}});
-async function initialize(){try{deviceInfo=await window.codeMaster.getDeviceInfo();}catch{deviceInfo={platform:window.codeMaster?.platform||'unknown'};}const token=localStorage.getItem('cm_device_token');if(token&&apiBase){try{await syncFromServer();showCatalog('Inicio');return;}catch{localStorage.removeItem('cm_device_token');}}showActivation();}
+async function initialize(){try{deviceInfo=await window.codeMaster.getDeviceInfo();}catch{deviceInfo={platform:window.codeMaster?.platform||'unknown'};}const token=localStorage.getItem('cm_device_token');if(token&&apiBase){try{await syncFromServer();const last=localStorage.getItem('cm_last_section');showCatalog(['Inicio','Películas','Series','TV en vivo','Favoritos'].includes(last)?last:'Inicio');return;}catch{localStorage.removeItem('cm_device_token');}}showActivation();}
 initialize();
+
+function closePlayer(){if(!$('playerModal').classList.contains('hidden')){$('playerModal').classList.add('hidden');stopPlayback();return true;}return false;}
+async function handleBack(){if(backBusy)return; if(closePlayer())return;
+ if(!catalogView.classList.contains('hidden')&&activeSection!=='Inicio'){showCatalog('Inicio');return;}
+ if(!activationView.classList.contains('hidden')){await window.codeMaster.requestClose();return;}
+ await window.codeMaster.requestClose();
+}
+window.addEventListener('keydown',event=>{
+ const key=event.key;
+ const backKeys=['Escape','BrowserBack','GoBack','Backspace'];
+ if(event.altKey&&key==='ArrowLeft'){event.preventDefault();handleBack();return;}
+ if(backKeys.includes(key)){
+  if(key==='Backspace'&&['INPUT','TEXTAREA'].includes(document.activeElement?.tagName))return;
+  event.preventDefault();handleBack();
+ }
+});
