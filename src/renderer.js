@@ -167,7 +167,7 @@ function playItem(item){
    setPlayerStatus(isLive?'Directo · objetivo de retraso 5 s':'Reproduciendo','good');
    video.play().catch(()=>setPlayerStatus('Pulsa reproducir para iniciar','info'));
   });
-  hls.on(Hls.Events.FRAG_BUFFERED,()=>setPlayerStatus('Reproduciendo · buffer activo','good'));
+  hls.on(Hls.Events.FRAG_BUFFERED,()=>{hlsNetworkRetries=0;hlsMediaRecoveries=0;if(hlsRetryTimer){clearTimeout(hlsRetryTimer);hlsRetryTimer=null;}setPlayerStatus('Reproduciendo · buffer activo','good');});
   hls.on(Hls.Events.ERROR,(_,data)=>{
    if(!data.fatal){
     if(data.details===Hls.ErrorDetails.BUFFER_STALLED_ERROR)setPlayerStatus('Recuperando buffer…','warning');
