@@ -36,6 +36,14 @@ app.use('/api/app', rateLimit({ windowMs: 60 * 1000, limit: 90, standardHeaders:
 const q = (text, values=[]) => pool.query(text, values);
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
 const randomToken = () => crypto.randomBytes(32).toString('base64url');
+function encryptSecret(value){
+  const key=Buffer.from(process.env.PLAYLIST_ENCRYPTION_KEY||'', 'base64');
+  if(key.length!==32) throw new Error('PLAYLIST_ENCRYPTION_KEY debe contener 32 bytes en base64.');
+  const iv=crypto.randomBytes(12), cipher=crypto.createCipheriv('aes-256-gcm',key,iv);
+  const encrypted=Buffer.concat([cipher.update(value,'utf8'),cipher.final()]);
+  return 'enc:'+Buffer.concat([iv,cipher.getAuthTag(),encrypted]).toString('base64');
+}
+
 const clean = value => String(value ?? '').trim();
 const fail = (res, status, error) => res.status(status).json({ error });
 const validEmail = value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
@@ -107,13 +115,13 @@ app.post('/api/customer/lists',customerAuth,async(req,res)=>{
   if(name.length<2||name.length>80) return fail(res,400,'El nombre de la lista debe tener entre 2 y 80 caracteres.');
   if(!['m3u','xtream'].includes(format)) return fail(res,400,'Formato de lista no válido.');
   if(!source||source.length>12000) return fail(res,400,'Faltan los datos de la lista o son demasiado largos.');
-  const r=await q('INSERT INTO playlists(customer_id,name,format,source) VALUES($1,$2,$3,$4) RETURNING id,name,format,created_at',[req.customer.id,name,format,source]);
+  const r=await q('INSERT INTO playlists(customer_id,name,format,source) VALUES($1,$2,$3,$4) RETURNING id,name,format,created_at',[req.customer.id,name,format,encryptSecret(source)]);
   res.status(201).json({item:r.rows[0]});
 });
 app.put('/api/customer/lists/:id',customerAuth,async(req,res)=>{
   const name=clean(req.body?.name),format=clean(req.body?.format).toLowerCase(),source=clean(req.body?.source);
   if(name.length<2||name.length>80||!['m3u','xtream'].includes(format)||!source||source.length>12000) return fail(res,400,'Revisa los datos de la lista.');
-  const r=await q('UPDATE playlists SET name=$1,format=$2,source=$3,updated_at=NOW() WHERE id=$4 AND customer_id=$5 RETURNING id,name,format,created_at,updated_at',[name,format,source,req.params.id,req.customer.id]);
+  const r=await q('UPDATE playlists SET name=$1,format=$2,source=$3,updated_at=NOW() WHERE id=$4 AND customer_id=$5 RETURNING id,name,format,created_at,updated_at',[name,format,encryptSecret(source),req.params.id,req.customer.id]);
   if(!r.rowCount)return fail(res,404,'Lista no encontrada.');
   await q('UPDATE devices SET revision=revision+1 WHERE playlist_id=$1',[req.params.id]);
   res.json({item:r.rows[0]});
