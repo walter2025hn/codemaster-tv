@@ -157,14 +157,18 @@ app.post('/api/app/device-code',async(req,res)=>{
   const device=req.body?.device||{};
   const deviceKey=clean(device.deviceId||device.id||device.fingerprint);
   if(deviceKey.length<8||deviceKey.length>200)return fail(res,400,'No se pudo identificar este dispositivo.');
-  const name=clean(device.name||device.hostname||'Windows PC').slice(0,100);
+  const name=clean(device.name||device.deviceName||device.hostname||'Windows PC').slice(0,100);
   const platform=clean(device.platform||'Windows').slice(0,80);
   await q(`INSERT INTO devices(device_key,name,platform) VALUES($1,$2,$3)
     ON CONFLICT(device_key) DO UPDATE SET name=EXCLUDED.name,platform=EXCLUDED.platform`,[deviceKey,name,platform]);
-  const code=crypto.randomBytes(5).toString('hex').slice(0,8).toUpperCase();
+  let code, created=false;
+  for(let attempt=0;attempt<12&&!created;attempt++){
+    code=crypto.randomBytes(5).toString('hex').slice(0,8).toUpperCase();
+    try{await q('INSERT INTO device_codes(code,device_key,expires_at) VALUES($1,$2,$3)',[code,deviceKey,new Date(Date.now()+CODE_TTL_MS)]);created=true;}
+    catch(e){if(e.code!=='23505')throw e;}
+  }
+  if(!created)return fail(res,503,'No se pudo reservar un código único. Inténtalo de nuevo.');
   const expiresAt=new Date(Date.now()+CODE_TTL_MS);
-  try{await q('INSERT INTO device_codes(code,device_key,expires_at) VALUES($1,$2,$3)',[code,deviceKey,expiresAt]);}
-  catch(e){if(e.code==='23505')return fail(res,503,'No se pudo generar un código único. Inténtalo de nuevo.');throw e;}
   res.json({code,expiresAt:expiresAt.toISOString()});
 });
 app.post('/api/app/activate',async(req,res)=>{
