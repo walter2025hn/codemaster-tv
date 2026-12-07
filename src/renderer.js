@@ -20,7 +20,7 @@ const $=id=>document.getElementById(id);
 function showActivation(){loadingView.classList.add('hidden');catalogView.classList.add('hidden');activationView.classList.remove('hidden');$('pageName').textContent='Activación';localStorage.setItem('cm_last_section','Activación');}
 function showInitialLoading(title='Preparando tu biblioteca',detail='Estamos validando tu dispositivo y preparando el catálogo asignado.'){activationView.classList.add('hidden');catalogView.classList.add('hidden');loadingView.classList.remove('hidden');$('pageName').textContent='Preparando';$('loadingTitle').textContent=title;$('loadingDetail').textContent=detail;$('progressBar').style.width='0%';$('progressTrack').classList.add('is-indeterminate');$('progressPercent').textContent='—';$('progressStatus').textContent='Conectando con CodeMaster TV...';}
 function updateInitialProgress(percent,status,detail){if(detail)$('loadingDetail').textContent=detail;$('progressStatus').textContent=status;const bar=$('progressBar'),track=$('progressTrack'),label=$('progressPercent');if(Number.isFinite(percent)){const safe=Math.max(0,Math.min(100,percent));track.classList.remove('is-indeterminate');bar.style.width=safe+'%';label.textContent=Math.round(safe)+'%';}else{track.classList.add('is-indeterminate');label.textContent='';}}
-function showCatalog(section='Inicio'){loadingView.classList.add('hidden');activeSection=section;localStorage.setItem('cm_last_section',section);activationView.classList.add('hidden');catalogView.classList.remove('hidden');$('pageName').textContent=section;$('catalogTitle').textContent=section;$('catalogHint').textContent=entries.length?entries.length+' elementos cargados':'Esperando una lista asignada desde el administrador.';document.querySelectorAll('.nav-item[data-view]').forEach(x=>x.classList.toggle('active',({'Inicio':'home','Películas':'movies','Series':'series','TV en vivo':'live','Favoritos':'favorites'})[section]===x.dataset.view));renderCatalog();}
+function showCatalog(section='Inicio'){loadingView.classList.add('hidden');activeSection=section;localStorage.setItem('cm_last_section',section);activationView.classList.add('hidden');catalogView.classList.remove('hidden');$('pageName').textContent=section;$('catalogTitle').textContent=section;$('catalogHint').textContent=entries.length?getCatalogSummary():'Esperando una lista asignada desde el administrador.';document.querySelectorAll('.nav-item[data-view]').forEach(x=>x.classList.toggle('active',({'Inicio':'home','Películas':'movies','Series':'series','TV en vivo':'live','Favoritos':'favorites'})[section]===x.dataset.view));renderCatalog();}
 function normalizeUrl(url){try{const u=new URL(url);return ['http:','https:'].includes(u.protocol)?u.href:null;}catch{return null;}}
 const CATALOG_PAGE_SIZE=50;
 let filteredCatalogItems=[];
@@ -65,17 +65,24 @@ function classifyMediaItem(item){
  return 'unknown';
 }
 
+function getCatalogSummary(){
+ const counts={movie:0,series:0,live:0,unknown:0};
+ entries.forEach(item=>{counts[classifyMediaItem(item)]++;});
+ const parts=[counts.movie+' películas',counts.series+' series',counts.live+' canales'];
+ if(counts.unknown)parts.push(counts.unknown+' sin clasificar');
+ return parts.join(' · ');
+}
 function createMediaCard(item){
  const card=document.createElement('div');card.className='media-card';
  const art=document.createElement('div');art.className='media-art';
  if(item.logo&&normalizeUrl(item.logo)){
   const img=document.createElement('img');img.src=item.logo;img.alt='';img.loading='lazy';img.decoding='async';img.onerror=()=>img.remove();art.appendChild(img);
  }
- const tag=document.createElement('span');tag.textContent=(item.group||'Contenido').slice(0,25);art.appendChild(tag);
+ const tag=document.createElement('span');tag.textContent=(item.group||item.group_title||item.category_name||'Contenido').slice(0,25);art.appendChild(tag);
  const title=document.createElement('b');title.textContent=item.name;
  const fav=document.createElement('button');fav.className='favorite-toggle';fav.type='button';fav.textContent=favorites.has(item.url)?'★':'☆';fav.title='Añadir o quitar de favoritos';
  fav.addEventListener('click',event=>{event.stopPropagation();if(favorites.has(item.url))favorites.delete(item.url);else favorites.add(item.url);localStorage.setItem('cm_favorites',JSON.stringify([...favorites]));fav.textContent=favorites.has(item.url)?'★':'☆';});
- const sub=document.createElement('small');sub.textContent=item.group||'Contenido';
+ const sub=document.createElement('small');sub.textContent=item.group||item.group_title||item.category_name||'Contenido';
  card.append(art,fav,title,sub);card.addEventListener('click',()=>playItem(item));return card;
 }
 function appendNextCatalogPage(version=catalogRenderVersion){
@@ -171,7 +178,7 @@ async function syncFromServer({initialLoad=false}={}){
  }
  sessionAuthorized=true;
  if(initialLoad)updateInitialProgress(100,'Biblioteca lista','Catálogo descargado, organizado y guardado en este dispositivo.');
- $('catalogHint').textContent=entries.length+' elementos disponibles · autorización verificada';
+ $('catalogHint').textContent=getCatalogSummary()+' · autorización verificada';
  renderCatalog();return result;
 }
 $('activateButton').addEventListener('click',requestActivation);
