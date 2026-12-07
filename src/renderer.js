@@ -61,7 +61,7 @@ function classifyMediaItem(item){
  if(hasCategoryPhrase(path,['series','serie','tvshows']))return 'series';
  if(hasCategoryPhrase(path,['movies','movie','peliculas','vod']))return 'movie';
  if(hasCategoryPhrase(path,['live','livetv','channels','canales']))return 'live';
- // No adivinamos: los elementos ambiguos permanecen en Inicio, no contaminan otras secciones.
+ // No adivinamos: los elementos ambiguos se marcan como unknown y quedan fuera de todas las secciones visibles.
  return 'unknown';
 }
 
@@ -69,7 +69,6 @@ function getCatalogSummary(){
  const counts={movie:0,series:0,live:0,unknown:0};
  entries.forEach(item=>{counts[classifyMediaItem(item)]++;});
  const parts=[counts.movie+' películas',counts.series+' series',counts.live+' canales'];
- if(counts.unknown)parts.push(counts.unknown+' sin clasificar');
  return parts.join(' · ');
 }
 function createMediaCard(item){
@@ -112,9 +111,11 @@ function renderCatalog(){
  renderedCatalogCount=0;
  const q=normalizeCategoryText($('catalogSearch')?.value||'');
  const sectionCategory={'Películas':'movie','Series':'series','TV en vivo':'live'}[activeSection];
- let source=entries;
- if(sectionCategory)source=entries.filter(item=>classifyMediaItem(item)===sectionCategory);
- else if(activeSection==='Favoritos')source=entries.filter(item=>favorites.has(item.url));
+ // Solo el contenido reconocido puede entrar al catálogo visible.
+ // Los elementos desconocidos se conservan en la caché original, pero se ignoran en Inicio, búsqueda y Favoritos.
+ let source=entries.filter(item=>classifyMediaItem(item)!=='unknown');
+ if(sectionCategory)source=source.filter(item=>classifyMediaItem(item)===sectionCategory);
+ else if(activeSection==='Favoritos')source=source.filter(item=>favorites.has(item.url));
  filteredCatalogItems=source.filter(item=>normalizeCategoryText((item.name||item.title||'')+' '+(item.group||item.group_title||item.category_name||'')).includes(q));
  grid.innerHTML='';
  if(!filteredCatalogItems.length){
