@@ -11,6 +11,9 @@ let favorites=new Set(JSON.parse(localStorage.getItem('cm_favorites')||'[]'));
 let hls=null;
 let apiBase=localStorage.getItem('cm_api_base')||'';
 let deviceInfo=null;
+let sessionAuthorized=false;
+let catalogRevision=localStorage.getItem('cm_catalog_revision')||'';
+const CATALOG_CACHE_KEY='cm_assigned_catalog_cache';
 
 const $=id=>document.getElementById(id);
 function showActivation(){catalogView.classList.add('hidden');activationView.classList.remove('hidden');$('pageName').textContent='Activación';localStorage.setItem('cm_last_section','Activación');}
@@ -41,6 +44,7 @@ function renderCatalog(){
 }
 function stopPlayback(){if(hls){hls.destroy();hls=null;}video.pause();video.removeAttribute('src');video.load();}
 function playItem(item){
+ if(!sessionAuthorized){$('catalogHint').textContent='Verifica la conexión con el servidor antes de reproducir.';return;}
  $('playerTitle').textContent=item.name;$('playerError').textContent='';$('playerModal').classList.remove('hidden');stopPlayback();
  const url=normalizeUrl(item.url);if(!url){$('playerError').textContent='La dirección del contenido no es válida.';return;}
  if(video.canPlayType('application/vnd.apple.mpegurl')){video.src=url;}
@@ -61,10 +65,21 @@ async function requestActivation(){
 }
 async function syncFromServer(){
  const token=localStorage.getItem('cm_device_token');if(!token)throw new Error('Este dispositivo todavía no está activado.');
- const result=await apiRequest('/api/app/sync',{headers:{Authorization:'Bearer '+token}});
- if(result.status!=='active')throw new Error('La licencia no está activa. Contacta al administrador.');
- if(!Array.isArray(result.items))throw new Error('El servidor no asignó una lista a este dispositivo.');entries=result.items.map((x,i)=>({...x,id:i,url:normalizeUrl(x.url)})).filter(x=>x.url);
- $('catalogHint').textContent=entries.length+' elementos sincronizados';
+ const headers={Authorization:'Bearer '+token};if(catalogRevision)headers['X-Cached-Revision']=catalogRevision;
+ const result=await apiRequest('/api/app/sync',{headers});
+ if(result.status!=='active'){
+  sessionAuthorized=false;localStorage.removeItem('cm_device_token');localStorage.removeItem(CATALOG_CACHE_KEY);localStorage.removeItem('cm_catalog_revision');entries=[];
+  throw new Error('La licencia no está activa. Contacta al administrador.');
+ }
+ if(result.unchanged!==true){
+  if(!Array.isArray(result.items))throw new Error('El servidor no devolvió un catálogo válido.');
+  entries=result.items.map((x,i)=>({...x,id:i,url:normalizeUrl(x.url)})).filter(x=>x.url);
+  catalogRevision=String(result.revision||result.version||'');
+  localStorage.setItem(CATALOG_CACHE_KEY,JSON.stringify({items:entries,revision:catalogRevision,savedAt:Date.now()}));
+  if(catalogRevision)localStorage.setItem('cm_catalog_revision',catalogRevision);
+ }
+ sessionAuthorized=true;
+ $('catalogHint').textContent=entries.length+' elementos disponibles · autorización verificada';
  renderCatalog();return result;
 }
 $('activateButton').addEventListener('click',requestActivation);
@@ -72,7 +87,28 @@ activationInput.addEventListener('keydown',e=>{if(e.key==='Enter')requestActivat
 $('activateTop').addEventListener('click',showActivation);$('openActivation').addEventListener('click',showActivation);
 $('syncButton').addEventListener('click',async()=>{try{await syncFromServer();$('catalogHint').textContent='Lista sincronizada correctamente';}catch(e){$('catalogHint').textContent=e.message;}});
 $('settingsButton').addEventListener('click',()=>{const value=prompt('Dirección HTTPS de la API de CodeMaster TV:',apiBase);if(value!==null){const clean=value.trim().replace(/\/$/,'');if(clean&&!/^https:\/\//i.test(clean)){message.textContent='Por seguridad, la API debe usar HTTPS.';return;}apiBase=clean;localStorage.setItem('cm_api_base',apiBase);message.textContent='Dirección del servidor guardada.';showActivation();}});
-async function initialize(){try{deviceInfo=await window.codeMaster.getDeviceInfo();}catch{deviceInfo={platform:window.codeMaster?.platform||'unknown'};}const token=localStorage.getItem('cm_device_token');if(token&&apiBase){try{await syncFromServer();const last=localStorage.getItem('cm_last_section');showCatalog(['Inicio','Películas','Series','TV en vivo','Favoritos'].includes(last)?last:'Inicio');return;}catch{localStorage.removeItem('cm_device_token');}}showActivation();}
+async function initialize(){
+ try{deviceInfo=await window.codeMaster.getDeviceInfo();}catch{deviceInfo={platform:window.codeMaster?.platform||'unknown'};}
+ const token=localStorage.getItem('cm_device_token');
+ if(token){
+  try{
+   const cached=JSON.parse(localStorage.getItem(CATALOG_CACHE_KEY)||'null');
+   if(cached&&Array.isArray(cached.items)){
+    entries=cached.items;catalogRevision=String(cached.revision||catalogRevision);
+    const last=localStorage.getItem('cm_last_section');
+    showCatalog(['Inicio','Películas','Series','TV en vivo','Favoritos'].includes(last)?last:'Inicio');
+    $('catalogHint').textContent='Catálogo guardado · comprobando autorización…';
+   }else{showActivation();}
+   await syncFromServer();
+   if(catalogView.classList.contains('hidden'))showCatalog('Inicio');
+  }catch(error){
+   if(localStorage.getItem('cm_device_token')){
+    if(entries.length){$('catalogHint').textContent='Catálogo guardado · sin conexión al servidor. Conéctate para verificar la licencia.';sessionAuthorized=false;}
+    else{showActivation();message.textContent='No se pudo verificar la activación: '+error.message;}
+   }else{showActivation();message.textContent=error.message;}
+  }
+ }else{showActivation();}
+}
 initialize();
 
 function closePlayer(){if(!$('playerModal').classList.contains('hidden')){$('playerModal').classList.add('hidden');stopPlayback();return true;}return false;}
