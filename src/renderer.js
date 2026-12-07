@@ -29,6 +29,42 @@ let catalogObserver=null;
 let catalogRenderVersion=0;
 let catalogSearchTimer=null;
 
+function normalizeCategoryText(value){
+ return String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[_./-]+/g,' ').replace(/[^a-z0-9]+/g,' ').trim().replace(/\s+/g,' ');
+}
+function hasCategoryPhrase(value,phrases){
+ const text=' '+normalizeCategoryText(value)+' ';
+ return phrases.some(phrase=>text.includes(' '+normalizeCategoryText(phrase)+' '));
+}
+function classifyMediaItem(item){
+ // Solo se aceptan tipos explícitos conocidos; "hls", "mp4" o "m3u8" son formatos, no categorías.
+ const explicitValues=[item.media_type,item.mediaType,item.stream_type,item.streamType,item.content_type,item.contentType,item.kind,item.category_type,item.categoryType,item.type];
+ for(const raw of explicitValues){
+  const value=normalizeCategoryText(raw);
+  if(!value)continue;
+  if(['series','serie','tv series','show','shows','episodic'].includes(value))return 'series';
+  if(['movie','movies','film','films','vod','video on demand','pelicula','peliculas'].includes(value))return 'movie';
+  if(['live','live tv','livetv','channel','channels','canal','canales','radio'].includes(value))return 'live';
+ }
+ // Los metadatos de episodio son una señal fuerte de serie, aunque la URL termine en .mp4.
+ if(item.season!==undefined||item.season_number!==undefined||item.episode!==undefined||item.episode_number!==undefined||item.series_id!==undefined)return 'series';
+ const name=normalizeCategoryText(item.name||item.title||'');
+ if(/\bs\d{1,2}\s*e\d{1,3}\b|\b\d{1,2}\s*x\s*\d{1,3}\b|\btemporada\s*\d+\s*(capitulo|episodio)\s*\d+\b|\b(capitulo|episodio)\s*\d+\b/.test(name))return 'series';
+ const groups=[item.group,item.group_title,item.groupTitle,item.category_name,item.categoryName,item.category,item.genre,item.folder].filter(Boolean).join(' ');
+ const groupText=normalizeCategoryText(groups);
+ if(hasCategoryPhrase(groupText,['series','serie','tv shows','series tv','temporadas','episodios','anime series']))return 'series';
+ if(hasCategoryPhrase(groupText,['peliculas','movies','movie','films','film','vod','video on demand','cine']))return 'movie';
+ if(hasCategoryPhrase(groupText,['tv en vivo','television en vivo','live tv','livetv','canales','canal','channels','channel','iptv','radio','deportes en vivo','sports live']))return 'live';
+ // Algunas listas etiquetan el tipo en la ruta, no en el nombre del grupo.
+ let path='';
+ try{path=normalizeCategoryText(new URL(item.url).pathname);}catch{}
+ if(hasCategoryPhrase(path,['series','serie','tvshows']))return 'series';
+ if(hasCategoryPhrase(path,['movies','movie','peliculas','vod']))return 'movie';
+ if(hasCategoryPhrase(path,['live','livetv','channels','canales']))return 'live';
+ // No adivinamos: los elementos ambiguos permanecen en Inicio, no contaminan otras secciones.
+ return 'unknown';
+}
+
 function createMediaCard(item){
  const card=document.createElement('div');card.className='media-card';
  const art=document.createElement('div');art.className='media-art';
@@ -67,15 +103,21 @@ function renderCatalog(){
  catalogRenderVersion++;
  if(catalogObserver){catalogObserver.disconnect();catalogObserver=null;}
  renderedCatalogCount=0;
- const q=($('catalogSearch')?.value||'').toLowerCase().trim();
- const sectionWords={Películas:['movie','pelicula','película','film','vod'],Series:['series','serie','season'],'TV en vivo':['live','tv','canal','channel','deportes','sports']};
- const words=sectionWords[activeSection]||[];
- const sectionItems=words.length?entries.filter(x=>words.some(w=>(x.group+' '+x.name).toLowerCase().includes(w))):entries;
- const source=activeSection==='Favoritos'?entries.filter(x=>favorites.has(x.url)):sectionItems;
- filteredCatalogItems=source.filter(x=>(x.name+' '+x.group).toLowerCase().includes(q));
+ const q=normalizeCategoryText($('catalogSearch')?.value||'');
+ const sectionCategory={'Películas':'movie','Series':'series','TV en vivo':'live'}[activeSection];
+ let source=entries;
+ if(sectionCategory)source=entries.filter(item=>classifyMediaItem(item)===sectionCategory);
+ else if(activeSection==='Favoritos')source=entries.filter(item=>favorites.has(item.url));
+ filteredCatalogItems=source.filter(item=>normalizeCategoryText((item.name||item.title||'')+' '+(item.group||item.group_title||item.category_name||'')).includes(q));
  grid.innerHTML='';
  if(!filteredCatalogItems.length){
-  grid.innerHTML='<div class="empty-state"><div class="empty-icon">▧</div><h3>'+(entries.length?'No encontramos resultados':'Tu catálogo está esperando')+'</h3><p>'+(entries.length?'Prueba con otro término de búsqueda.':'Activa tu dispositivo para recibir la lista asignada por el administrador.')+'</p></div>';
+  const counts={movie:0,series:0,live:0,unknown:0};
+  entries.forEach(item=>counts[classifyMediaItem(item)]++);
+  const emptyTitle=entries.length?'No encontramos contenido en esta sección':'Tu catálogo está esperando';
+  const emptyMessage=entries.length
+   ?(sectionCategory?'No hay elementos identificados como '+(activeSection==='Películas'?'películas':activeSection==='Series'?'series':'TV en vivo')+'. Revisa que la lista incluya categorías o metadatos claros.':'Prueba con otro término de búsqueda.')
+   :'Activa tu dispositivo para recibir la lista asignada por el administrador.';
+  grid.innerHTML='<div class="empty-state"><div class="empty-icon">▧</div><h3>'+emptyTitle+'</h3><p>'+emptyMessage+'</p></div>';
   return;
  }
  appendNextCatalogPage(catalogRenderVersion);
