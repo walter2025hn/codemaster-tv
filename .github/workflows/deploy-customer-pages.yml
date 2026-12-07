@@ -1,5 +1,5 @@
 # Re-run deployment after enabling GitHub Pages in repository settings.
-name: Deploy customer panel to GitHub Pages
+name: Deploy customer panel to GitHub Pages # refreshed portal
 
 on:
   push:
