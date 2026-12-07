@@ -52,7 +52,7 @@ async function fetchPlaylistText(rawUrl){
   if(url.username||url.password) throw new Error('No incluyas credenciales dentro de la URL.');
   const host=url.hostname.toLowerCase();
   if(host==='localhost'||host.endsWith('.localhost')||host.endsWith('.local')||
-     /^(127\\.|10\\.|192\\.168\\.|169\\.254\\.|0\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.)/.test(host)||host==='::1')
+     /^(127\.|10\.|192\.168\.|169\.254\.|0\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(host)||host==='::1')
     throw new Error('La dirección del servidor de listas no está permitida.');
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
   try{
@@ -66,12 +66,12 @@ async function fetchPlaylistText(rawUrl){
   }finally{clearTimeout(timer);}
 }
 function parseM3U(text){
-  const lines=text.replace(/^\\uFEFF/,'').split(/\\r?\\n/),items=[];let meta='';
+  const lines=text.replace(/^\uFEFF/,'').split(/\r?\n/),items=[];let meta='';
   for(const lineRaw of lines){
     const line=lineRaw.trim();if(!line)continue;
     if(line.startsWith('#EXTINF')){meta=line;continue;}
     if(line.startsWith('#'))continue;
-    if(!/^https?:\\/\\//i.test(line)){meta='';continue;}
+    if(!/^https?:\/\//i.test(line)){meta='';continue;}
     const attr=(name)=>{const m=meta.match(new RegExp(name+'="([^"]*)"','i'));return m?m[1]:'';};
     const comma=meta.indexOf(','),name=(comma>=0?meta.slice(comma+1).trim():'')||line;
     const group=attr('group-title')||'';
