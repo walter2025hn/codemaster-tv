@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data: https:; media-src 'self' https: blob:;">
+  <title>CodeMaster TV</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand"><div class="brand-mark">CM</div><div><strong>CodeMaster</strong><span>TV</span></div></div>
+      <div class="side-label">MENÚ PRINCIPAL</div>
+      <button class="nav-item active" data-view="home"><span>⌂</span> Inicio</button>
+      <button class="nav-item" data-view="movies"><span>▣</span> Películas</button>
+      <button class="nav-item" data-view="series"><span>▤</span> Series</button>
+      <button class="nav-item" data-view="live"><span>◉</span> TV en vivo</button>
+      <button class="nav-item" data-view="favorites"><span>★</span> Favoritos</button>
+      <div class="side-spacer"></div>
+      <div class="connection-card"><i></i><div><b>Aplicación instalada</b><small>Conexión al servidor pendiente</small></div></div>
+      <button class="nav-item muted" id="settingsButton"><span>⚙</span> Configuración</button>
+      <div class="profile"><div class="avatar">U</div><div><b>Usuario</b><small>CodeMaster TV</small></div></div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="breadcrumb">CODEMASTER TV <span>/</span> <b id="pageName">Inicio</b></div>
+        <div class="top-actions"><button class="icon-button" id="syncButton" title="Sincronizar">↻</button><span class="status-pill"><i></i> Modo de desarrollo</span><button class="icon-button" id="activateTop" title="Activar">⌑</button></div>
+      </header>
+
+      <section id="activationView" class="activation-view">
+        <div class="activation-art">
+          <div class="orb orb-one"></div><div class="orb orb-two"></div>
+          <div class="art-content"><div class="eyebrow">TU ENTRETENIMIENTO, EN UN SOLO LUGAR</div><h1>Bienvenido a<br><em>CodeMaster TV</em></h1><p>Películas, series y televisión en una experiencia diseñada para tu PC.</p></div>
+          <div class="art-footer">CODEMASTER TV <span>•</span> DESKTOP</div>
+        </div>
+        <div class="activation-panel">
+          <div class="lock-icon">⌑</div>
+          <div class="eyebrow">ACCESO A TU CUENTA</div>
+          <h2>Activa tu dispositivo</h2>
+          <p class="muted-text">Introduce el código que te proporcionó el administrador para vincular esta computadora.</p>
+          <label for="activationCode">Código de activación</label>
+          <input id="activationCode" maxlength="32" autocomplete="off" placeholder="Ej. ABCD-1234-EFGH" spellcheck="false">
+          <button id="activateButton" class="primary-button">Continuar <span>→</span></button>
+          <div id="activationMessage" class="message" role="status">La validación con el servidor se habilitará al configurar la API.</div>
+          <div class="secure-note"><span>◇</span> La activación se validará de forma segura con el servidor de CodeMaster TV.</div>
+        </div>
+      </section>
+
+      <section id="loadingView" class="loading-view hidden" aria-live="polite"><div class="loading-panel"><div class="loading-brand"><div class="brand-mark">CM</div><span>CodeMaster <b>TV</b></span></div><div class="loading-orbit"><div class="loading-orbit-core">CM</div></div><div class="eyebrow">PREPARANDO TU EXPERIENCIA</div><h1 id="loadingTitle">Preparando tu biblioteca</h1><p id="loadingDetail">Estamos validando tu dispositivo y preparando el catálogo asignado.</p><div class="progress-track is-indeterminate" id="progressTrack"><div id="progressBar" class="progress-bar"></div></div><div class="progress-meta"><span id="progressStatus">Conectando con CodeMaster TV...</span><strong id="progressPercent">—</strong></div><div class="loading-skeletons" aria-hidden="true"><div></div><div></div><div></div><div></div></div><small class="loading-footnote">No cierres la aplicación mientras se prepara la biblioteca.</small></div></section>
+      <section id="catalogView" class="catalog-view hidden">
+        <div class="hero">
+          <div class="hero-copy"><div class="eyebrow">TU CENTRO DE ENTRETENIMIENTO</div><h1>Todo lo que te gusta.<br><em>En un solo lugar.</em></h1><p>Conecta una lista autorizada desde tu panel de administración para cargar tu catálogo.</p><button class="primary-button" id="openActivation">Configurar activación <span>→</span></button></div>
+          <div class="hero-glow"></div><div class="hero-symbol">CM<span>+</span></div>
+        </div>
+        <div class="section-heading"><div><div class="eyebrow">DESCUBRE</div><h2 id="catalogTitle">Tu biblioteca</h2></div><div class="catalog-tools"><input id="catalogSearch" placeholder="Buscar en tu lista..." aria-label="Buscar contenido"><span class="muted-text" id="catalogHint">El contenido aparecerá cuando se conecte una lista.</span></div></div><div id="catalogGrid" class="catalog-grid"></div>
+        
+      </section>
+      <div id="playerModal" class="player-modal hidden"><div class="player-window"><div class="player-head"><div><b id="playerTitle">Reproduciendo</b><small>CodeMaster TV Player</small></div><button id="closePlayer" class="icon-button">×</button></div><video id="videoPlayer" controls autoplay playsinline></video><div id="playerError" class="player-error"></div></div></div>
+  <footer>© 2026 CodeMaster TV <span>Hecho para disfrutar</span></footer>
+    </main>
+  </div>
+  <script src="renderer.js"></script>
+</body>
+</html>

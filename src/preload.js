@@ -1,0 +1,2 @@
+const {contextBridge,ipcRenderer}=require('electron');
+contextBridge.exposeInMainWorld('codeMaster',{appName:'CodeMaster TV',version:'0.2.0',platform:process.platform,getDeviceInfo:()=>ipcRenderer.invoke('device:info'),requestClose:()=>ipcRenderer.invoke('app:request-close')});
