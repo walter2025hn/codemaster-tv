@@ -19,28 +19,63 @@ const $=id=>document.getElementById(id);
 function showActivation(){catalogView.classList.add('hidden');activationView.classList.remove('hidden');$('pageName').textContent='Activación';localStorage.setItem('cm_last_section','Activación');}
 function showCatalog(section='Inicio'){activeSection=section;localStorage.setItem('cm_last_section',section);activationView.classList.add('hidden');catalogView.classList.remove('hidden');$('pageName').textContent=section;$('catalogTitle').textContent=section;$('catalogHint').textContent=entries.length?entries.length+' elementos cargados':'Esperando una lista asignada desde el administrador.';document.querySelectorAll('.nav-item[data-view]').forEach(x=>x.classList.toggle('active',({'Inicio':'home','Películas':'movies','Series':'series','TV en vivo':'live','Favoritos':'favorites'})[section]===x.dataset.view));renderCatalog();}
 function normalizeUrl(url){try{const u=new URL(url);return ['http:','https:'].includes(u.protocol)?u.href:null;}catch{return null;}}
-function parseM3U(text){
- const lines=text.replace(/^\uFEFF/,'').split(/\r?\n/);const result=[];let meta=null;
- for(const raw of lines){const line=raw.trim();if(!line)continue;
-  if(line.startsWith('#EXTINF:')){const name=line.includes(',')?line.slice(line.lastIndexOf(',')+1).trim():'Sin título';const group=(line.match(/group-title="([^"]*)"/i)||[])[1]||'Otros';const logo=(line.match(/tvg-logo="([^"]*)"/i)||[])[1]||'';meta={name,group,logo};}
-  else if(!line.startsWith('#')&&meta){const url=normalizeUrl(line);if(url)result.push({...meta,url,id:result.length});meta=null;}
+const CATALOG_PAGE_SIZE=50;
+let filteredCatalogItems=[];
+let renderedCatalogCount=0;
+let catalogObserver=null;
+let catalogRenderVersion=0;
+let catalogSearchTimer=null;
+
+function createMediaCard(item){
+ const card=document.createElement('div');card.className='media-card';
+ const art=document.createElement('div');art.className='media-art';
+ if(item.logo&&normalizeUrl(item.logo)){
+  const img=document.createElement('img');img.src=item.logo;img.alt='';img.loading='lazy';img.decoding='async';img.onerror=()=>img.remove();art.appendChild(img);
  }
- return result;
+ const tag=document.createElement('span');tag.textContent=(item.group||'Contenido').slice(0,25);art.appendChild(tag);
+ const title=document.createElement('b');title.textContent=item.name;
+ const fav=document.createElement('button');fav.className='favorite-toggle';fav.type='button';fav.textContent=favorites.has(item.url)?'★':'☆';fav.title='Añadir o quitar de favoritos';
+ fav.addEventListener('click',event=>{event.stopPropagation();if(favorites.has(item.url))favorites.delete(item.url);else favorites.add(item.url);localStorage.setItem('cm_favorites',JSON.stringify([...favorites]));fav.textContent=favorites.has(item.url)?'★':'☆';});
+ const sub=document.createElement('small');sub.textContent=item.group||'Contenido';
+ card.append(art,fav,title,sub);card.addEventListener('click',()=>playItem(item));return card;
+}
+function appendNextCatalogPage(version=catalogRenderVersion){
+ if(version!==catalogRenderVersion)return;
+ if(catalogObserver){catalogObserver.disconnect();catalogObserver=null;}
+ grid.querySelector('.catalog-load-sentinel')?.remove();
+ const fragment=document.createDocumentFragment();
+ const nextItems=filteredCatalogItems.slice(renderedCatalogCount,renderedCatalogCount+CATALOG_PAGE_SIZE);
+ for(const item of nextItems)fragment.appendChild(createMediaCard(item));
+ grid.appendChild(fragment);renderedCatalogCount+=nextItems.length;
+ if(renderedCatalogCount<filteredCatalogItems.length){
+  const sentinel=document.createElement('div');sentinel.className='catalog-load-sentinel';sentinel.setAttribute('aria-hidden','true');grid.appendChild(sentinel);
+  if('IntersectionObserver' in window){
+   catalogObserver=new IntersectionObserver((observations)=>{
+    if(observations.some(observation=>observation.isIntersecting))appendNextCatalogPage(version);
+   },{root:null,rootMargin:'450px 0px',threshold:0});
+   catalogObserver.observe(sentinel);
+  }else{
+   // Electron moderno incluye IntersectionObserver; este respaldo evita dejar contenido inaccesible.
+   appendNextCatalogPage(version);
+  }
+ }
 }
 function renderCatalog(){
+ catalogRenderVersion++;
+ if(catalogObserver){catalogObserver.disconnect();catalogObserver=null;}
+ renderedCatalogCount=0;
  const q=($('catalogSearch')?.value||'').toLowerCase().trim();
- const sectionWords={Películas:['movie','pelicula','película','film','vod'],Series:['series','serie','season'], 'TV en vivo':['live','tv','canal','channel','deportes','sports']};const words=sectionWords[activeSection]||[];const sectionItems=words.length?entries.filter(x=>words.some(w=>(x.group+' '+x.name).toLowerCase().includes(w))):entries;const source=activeSection==='Favoritos'?entries.filter(x=>favorites.has(x.url)):sectionItems;const filtered=source.filter(x=>(x.name+' '+x.group).toLowerCase().includes(q));
+ const sectionWords={Películas:['movie','pelicula','película','film','vod'],Series:['series','serie','season'],'TV en vivo':['live','tv','canal','channel','deportes','sports']};
+ const words=sectionWords[activeSection]||[];
+ const sectionItems=words.length?entries.filter(x=>words.some(w=>(x.group+' '+x.name).toLowerCase().includes(w))):entries;
+ const source=activeSection==='Favoritos'?entries.filter(x=>favorites.has(x.url)):sectionItems;
+ filteredCatalogItems=source.filter(x=>(x.name+' '+x.group).toLowerCase().includes(q));
  grid.innerHTML='';
- if(!filtered.length){grid.innerHTML='<div class="empty-state"><div class="empty-icon">▧</div><h3>'+ (entries.length?'No encontramos resultados':'Tu catálogo está esperando')+'</h3><p>'+(entries.length?'Prueba con otro término de búsqueda.':'Activa tu dispositivo para recibir la lista asignada por el administrador.')+'</p></div>';return;}
- for(const item of filtered){
-  const card=document.createElement('div');card.className='media-card';
-  const art=document.createElement('div');art.className='media-art';
-  if(item.logo&&normalizeUrl(item.logo)){const img=document.createElement('img');img.src=item.logo;img.alt='';img.onerror=()=>img.remove();art.appendChild(img);}
-  const tag=document.createElement('span');tag.textContent=(item.group||'Contenido').slice(0,25);art.appendChild(tag);
-  const title=document.createElement('b');title.textContent=item.name;const fav=document.createElement('button');fav.className='favorite-toggle';fav.type='button';fav.textContent=favorites.has(item.url)?'★':'☆';fav.title='Añadir o quitar de favoritos';fav.addEventListener('click',event=>{event.stopPropagation();if(favorites.has(item.url))favorites.delete(item.url);else favorites.add(item.url);localStorage.setItem('cm_favorites',JSON.stringify([...favorites]));fav.textContent=favorites.has(item.url)?'★':'☆';});
-  const sub=document.createElement('small');sub.textContent=item.group||'Lista M3U';
-  card.append(art,fav,title,sub);card.addEventListener('click',()=>playItem(item));grid.appendChild(card);
+ if(!filteredCatalogItems.length){
+  grid.innerHTML='<div class="empty-state"><div class="empty-icon">▧</div><h3>'+(entries.length?'No encontramos resultados':'Tu catálogo está esperando')+'</h3><p>'+(entries.length?'Prueba con otro término de búsqueda.':'Activa tu dispositivo para recibir la lista asignada por el administrador.')+'</p></div>';
+  return;
  }
+ appendNextCatalogPage(catalogRenderVersion);
 }
 function stopPlayback(){if(hls){hls.destroy();hls=null;}video.pause();video.removeAttribute('src');video.load();}
 function playItem(item){
@@ -54,7 +89,7 @@ function playItem(item){
 }
 $('closePlayer').addEventListener('click',()=>{$('playerModal').classList.add('hidden');stopPlayback();});
 $('playerModal').addEventListener('click',e=>{if(e.target===$('playerModal')){$('playerModal').classList.add('hidden');stopPlayback();}});
-$('catalogSearch').addEventListener('input',renderCatalog);
+$('catalogSearch').addEventListener('input',()=>{clearTimeout(catalogSearchTimer);catalogSearchTimer=setTimeout(renderCatalog,180);});
 document.querySelectorAll('.nav-item[data-view]').forEach(button=>button.addEventListener('click',()=>{document.querySelectorAll('.nav-item[data-view]').forEach(x=>x.classList.remove('active'));button.classList.add('active');const view=button.dataset.view;showCatalog(view==='live'?'TV en vivo':view==='movies'?'Películas':view==='series'?'Series':view==='favorites'?'Favoritos':'Inicio');}));
 async function apiRequest(path,options={}){if(!apiBase)throw new Error('Falta configurar la dirección del servidor.');const response=await fetch(apiBase.replace(/\/$/,'')+path,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||'Error de conexión con el servidor');return data;}
 async function requestActivation(){
