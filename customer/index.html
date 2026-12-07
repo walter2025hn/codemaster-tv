@@ -106,19 +106,16 @@ function go(p){page=p;['home','lists','devices','account'].forEach(x=>$('page-'+
 document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>go(b.dataset.page));document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.dataset.go));$('quickAdd').onclick=$('addList').onclick=()=>openListModal();
 function openListModal(id=null){
  const old=lists.find(x=>String(x.id)===String(id));
- modal('<div class="modal-head"><h2>'+(old?'Editar lista':'Añadir una lista')+'</h2><button class="close" onclick="closeModal()">×</button></div><p class="sub">Añade una lista M3U o Xtream que tengas autorización para usar.</p><div class="field"><label>Nombre de la lista</label><input id="lName" value="'+esc(old?.name||'')+'" placeholder="Ej. Mi lista familiar"></div><div class="field"><label>Tipo de conexión</label><select id="lType"><option value="m3u" '+(old?.format!=='xtream'?'selected':'')+'>M3U</option><option value="xtream" '+(old?.format==='xtream'?'selected':'')+'>Xtream Codes</option></select></div><div id="m3uBox" class="field"><label>URL M3U</label><input id="lSource" placeholder="https://servidor/playlist.m3u"></div><div id="xtreamBox" class="hidden"><div class="field"><label>URL del servidor</label><input id="xServer" placeholder="https://servidor:puerto"></div><div class="two"><div class="field"><label>Usuario</label><input id="xUser" autocomplete="off"></div><div class="field"><label>Contraseña</label><input id="xPass" type="password" autocomplete="new-password"></div></div></div><div class="notice">Los datos se envían al servidor mediante HTTPS y se cifran antes de guardarse.</div><div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="saveList">Guardar</button></div>');
- if(old)$('lSource').value=''; 
+ modal('<div class="modal-head"><h2>'+(old?'Editar lista':'Añadir una lista')+'</h2><button class="close" onclick="closeModal()">×</button></div><p class="sub">Añade una lista M3U o Xtream que tengas autorización para usar.</p><div class="field"><label>Nombre de la lista</label><input id="lName" value="'+esc(old?.name||'')+'" placeholder="Ej. Mi lista familiar"></div><div class="field"><label>Tipo de conexión</label><select id="lType"><option value="m3u">M3U</option><option value="xtream">Xtream Codes</option></select></div><div id="m3uBox" class="field"><label>URL M3U</label><input id="lSource" placeholder="https://servidor/playlist.m3u"></div><div id="xtreamBox" class="hidden"><div class="field"><label>URL del servidor</label><input id="xServer" placeholder="https://servidor:puerto"></div><div class="two"><div class="field"><label>Usuario</label><input id="xUser" autocomplete="off"></div><div class="field"><label>Contraseña</label><input id="xPass" type="password" autocomplete="new-password"></div></div></div><div class="notice">Los datos se envían mediante HTTPS y se cifran en el servidor.</div><div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="saveList">Guardar</button></div>');
+ $('lType').value=old?.format||'m3u';
+ const toggle=()=>{const xt=$('lType').value==='xtream';$('m3uBox').classList.toggle('hidden',xt);$('xtreamBox').classList.toggle('hidden',!xt)};
+ $('lType').onchange=toggle;toggle();
  $('saveList').onclick=async()=>{
-  const name=$('lName').value.trim(),format=$('lType').value,source=$('lSource').value.trim();
-  if(!name||!source){toast('Completa el nombre y los datos de la lista');return}
-  if(format==='m3u'&&!/^https?:\/\//i.test(source)){toast('Introduce una URL M3U válida');return}
-  if(format==='xtream'){toast('Para Xtream, introduce los datos en formato JSON cuando el servidor admita esa conexión.');return}
-  try{
-   const body={name,format,source};
-   if(old)await api('/api/customer/lists/'+old.id,{method:'PUT',body:JSON.stringify(body)});
-   else await api('/api/customer/lists',{method:'POST',body:JSON.stringify(body)});
-   await reloadData();closeModal();toast(old?'Lista actualizada':'Lista guardada en tu cuenta');
-  }catch(e){toast(e.message)}
+  const name=$('lName').value.trim(),format=$('lType').value;let source='';
+  if(format==='m3u'){source=$('lSource').value.trim();if(!/^https?:\\/\\//i.test(source)){toast('Introduce una URL M3U válida');return}}
+  else{const server=$('xServer').value.trim(),username=$('xUser').value.trim(),password=$('xPass').value;if(!/^https?:\\/\\//i.test(server)||!username||!password){toast('Completa servidor, usuario y contraseña');return}source=JSON.stringify({server,username,password})}
+  if(!name){toast('Escribe el nombre de la lista');return}
+  try{const body={name,format,source};if(old)await api('/api/customer/lists/'+old.id,{method:'PUT',body:JSON.stringify(body)});else await api('/api/customer/lists',{method:'POST',body:JSON.stringify(body)});await reloadData();closeModal();toast(old?'Lista actualizada':'Lista guardada en tu cuenta')}catch(e){toast(e.message)}
  };
 }
 function deleteList(id){if(!confirm('¿Eliminar esta lista? Los dispositivos que la tengan asignada se desactivarán.'))return;api('/api/customer/lists/'+id,{method:'DELETE'}).then(async()=>{await reloadData();toast('Lista eliminada')}).catch(e=>toast(e.message))}
