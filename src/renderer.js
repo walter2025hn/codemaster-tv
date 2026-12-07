@@ -5,13 +5,15 @@ const message=document.getElementById('activationMessage');
 const grid=document.getElementById('catalogGrid');
 const video=document.getElementById('videoPlayer');
 let entries=[];
+let activeSection='Inicio';
+let favorites=new Set(JSON.parse(localStorage.getItem('cm_favorites')||'[]'));
 let hls=null;
 let apiBase=localStorage.getItem('cm_api_base')||'';
 let deviceInfo=null;
 
 const $=id=>document.getElementById(id);
 function showActivation(){catalogView.classList.add('hidden');activationView.classList.remove('hidden');$('pageName').textContent='Activación';}
-function showCatalog(section='Inicio'){activationView.classList.add('hidden');catalogView.classList.remove('hidden');$('pageName').textContent=section;$('catalogTitle').textContent=section;$('catalogHint').textContent=entries.length?entries.length+' elementos cargados':'Esperando una lista asignada o importada.';renderCatalog();}
+function showCatalog(section='Inicio'){activeSection=section;activationView.classList.add('hidden');catalogView.classList.remove('hidden');$('pageName').textContent=section;$('catalogTitle').textContent=section;$('catalogHint').textContent=entries.length?entries.length+' elementos cargados':'Esperando una lista asignada o importada.';renderCatalog();}
 function normalizeUrl(url){try{const u=new URL(url);return ['http:','https:'].includes(u.protocol)?u.href:null;}catch{return null;}}
 function parseM3U(text){
  const lines=text.replace(/^\uFEFF/,'').split(/\r?\n/);const result=[];let meta=null;
@@ -23,17 +25,17 @@ function parseM3U(text){
 }
 function renderCatalog(){
  const q=($('catalogSearch')?.value||'').toLowerCase().trim();
- const filtered=entries.filter(x=>(x.name+' '+x.group).toLowerCase().includes(q));
+ const sectionWords={Películas:['movie','pelicula','película','film','vod'],Series:['series','serie','season'], 'TV en vivo':['live','tv','canal','channel','deportes','sports']};const words=sectionWords[activeSection]||[];const sectionItems=words.length?entries.filter(x=>words.some(w=>(x.group+' '+x.name).toLowerCase().includes(w))):entries;const source=activeSection==='Favoritos'?entries.filter(x=>favorites.has(x.url)):sectionItems;const filtered=source.filter(x=>(x.name+' '+x.group).toLowerCase().includes(q));
  grid.innerHTML='';
  if(!filtered.length){grid.innerHTML='<div class="empty-state"><div class="empty-icon">▧</div><h3>'+ (entries.length?'No encontramos resultados':'Tu catálogo está esperando')+'</h3><p>'+(entries.length?'Prueba con otro término de búsqueda.':'Importa una lista M3U autorizada o conecta la API para recibir la lista asignada desde el panel.')+'</p></div>';return;}
  for(const item of filtered){
-  const card=document.createElement('button');card.className='media-card';card.type='button';
+  const card=document.createElement('div');card.className='media-card';
   const art=document.createElement('div');art.className='media-art';
   if(item.logo&&normalizeUrl(item.logo)){const img=document.createElement('img');img.src=item.logo;img.alt='';img.onerror=()=>img.remove();art.appendChild(img);}
   const tag=document.createElement('span');tag.textContent=(item.group||'Contenido').slice(0,25);art.appendChild(tag);
-  const title=document.createElement('b');title.textContent=item.name;
+  const title=document.createElement('b');title.textContent=item.name;const fav=document.createElement('button');fav.className='favorite-toggle';fav.type='button';fav.textContent=favorites.has(item.url)?'★':'☆';fav.title='Añadir o quitar de favoritos';fav.addEventListener('click',event=>{event.stopPropagation();if(favorites.has(item.url))favorites.delete(item.url);else favorites.add(item.url);localStorage.setItem('cm_favorites',JSON.stringify([...favorites]));fav.textContent=favorites.has(item.url)?'★':'☆';});
   const sub=document.createElement('small');sub.textContent=item.group||'Lista M3U';
-  card.append(art,title,sub);card.addEventListener('click',()=>playItem(item));grid.appendChild(card);
+  card.append(art,fav,title,sub);card.addEventListener('click',()=>playItem(item));grid.appendChild(card);
  }
 }
 function stopPlayback(){if(hls){hls.destroy();hls=null;}video.pause();video.removeAttribute('src');video.load();}
@@ -48,7 +50,7 @@ function playItem(item){
 $('closePlayer').addEventListener('click',()=>{$('playerModal').classList.add('hidden');stopPlayback();});
 $('playerModal').addEventListener('click',e=>{if(e.target===$('playerModal')){$('playerModal').classList.add('hidden');stopPlayback();}});
 $('importPlaylist').addEventListener('click',()=>$('playlistFile').click());
-$('playlistFile').addEventListener('change',async e=>{const file=e.target.files?.[0];if(!file)return;try{const text=await file.text();entries=parseM3U(text);showCatalog('Mi lista');$('catalogHint').textContent=entries.length+' elementos importados';}catch{$('catalogHint').textContent='No se pudo leer el archivo';}e.target.value='';});
+$('playlistFile').addEventListener('change',async e=>{const file=e.target.files?.[0];if(!file)return;try{const text=await file.text();entries=parseM3U(text);localStorage.setItem('cm_local_m3u',text);showCatalog('Inicio');$('catalogHint').textContent=entries.length+' elementos importados';}catch{$('catalogHint').textContent='No se pudo leer el archivo';}e.target.value='';});
 $('catalogSearch').addEventListener('input',renderCatalog);
 document.querySelectorAll('.nav-item[data-view]').forEach(button=>button.addEventListener('click',()=>{document.querySelectorAll('.nav-item[data-view]').forEach(x=>x.classList.remove('active'));button.classList.add('active');const view=button.dataset.view;showCatalog(view==='live'?'TV en vivo':view==='movies'?'Películas':view==='series'?'Series':'Inicio');}));
 async function apiRequest(path,options={}){if(!apiBase)throw new Error('Falta configurar la dirección del servidor.');const response=await fetch(apiBase.replace(/\/$/,'')+path,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||'Error de conexión con el servidor');return data;}
@@ -71,5 +73,5 @@ activationInput.addEventListener('keydown',e=>{if(e.key==='Enter')requestActivat
 $('activateTop').addEventListener('click',showActivation);$('openActivation').addEventListener('click',showActivation);
 $('syncButton').addEventListener('click',async()=>{try{await syncFromServer();$('catalogHint').textContent='Lista sincronizada correctamente';}catch(e){$('catalogHint').textContent=e.message;}});
 $('settingsButton').addEventListener('click',()=>{const value=prompt('Dirección HTTPS de la API de CodeMaster TV:',apiBase);if(value!==null){const clean=value.trim().replace(/\/$/,'');if(clean&&!/^https:\/\//i.test(clean)){message.textContent='Por seguridad, la API debe usar HTTPS.';return;}apiBase=clean;localStorage.setItem('cm_api_base',apiBase);message.textContent='Dirección del servidor guardada.';showActivation();}});
-async function initialize(){try{deviceInfo=await window.codeMaster.getDeviceInfo();}catch{deviceInfo={platform:window.codeMaster?.platform||'unknown'};}const token=localStorage.getItem('cm_device_token');if(token&&apiBase){try{await syncFromServer();showCatalog('Inicio');return;}catch{localStorage.removeItem('cm_device_token');}}showActivation();}
+async function initialize(){const savedList=localStorage.getItem('cm_local_m3u');if(savedList)entries=parseM3U(savedList);try{deviceInfo=await window.codeMaster.getDeviceInfo();}catch{deviceInfo={platform:window.codeMaster?.platform||'unknown'};}const token=localStorage.getItem('cm_device_token');if(token&&apiBase){try{await syncFromServer();showCatalog('Inicio');return;}catch{localStorage.removeItem('cm_device_token');}}showActivation();}
 initialize();
