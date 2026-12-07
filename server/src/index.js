@@ -106,10 +106,10 @@ async function loadAssignedCatalog(device){
     const [liveCats,vodCats,seriesCats]=await Promise.all([get('get_live_categories'),get('get_vod_categories'),get('get_series_categories')]);
     const [live,vod,series]=await Promise.all([get('get_live_streams'),get('get_vod_streams'),get('get_series')]);
     const catName=(cats,id)=>String((Array.isArray(cats)?cats:[]).find(c=>String(c.category_id)===String(id))?.category_name||'');
-    const streamUrl=(id,ext)=>{const u=new URL('/'+(ext==='live'?'live':ext==='movie'?'movie':'series')+'/'+encodeURIComponent(cfg.username)+'/'+encodeURIComponent(cfg.password)+'/'+encodeURIComponent(id)+(ext==='movie'?'.mp4':ext==='live'?'.m3u8':''),base);return u.href;};
+    const streamUrl=(id,kind,extension='')=>{const suffix=extension?'.'+String(extension).replace(/[^a-z0-9]/gi,''):kind==='live'?'.ts':kind==='movie'?'.mp4':'';const u=new URL('/'+kind+'/'+encodeURIComponent(cfg.username)+'/'+encodeURIComponent(cfg.password)+'/'+encodeURIComponent(id)+suffix,base);return u.href;};
     const output=[];
-    for(const x of (Array.isArray(live)?live:[]))output.push({name:x.name||'Canal',url:streamUrl(x.stream_id,'live'),group:catName(liveCats,x.category_id),group_title:catName(liveCats,x.category_id),logo:x.stream_icon||'',media_type:'live',type:'live'});
-    for(const x of (Array.isArray(vod)?vod:[]))output.push({name:x.name||'Película',url:streamUrl(x.stream_id,'movie'),group:catName(vodCats,x.category_id),group_title:catName(vodCats,x.category_id),logo:x.stream_icon||'',media_type:'movie',type:'movie'});
+    for(const x of (Array.isArray(live)?live:[]))output.push({name:x.name||'Canal',url:streamUrl(x.stream_id,'live',x.container_extension||'ts'),group:catName(liveCats,x.category_id),group_title:catName(liveCats,x.category_id),logo:x.stream_icon||'',media_type:'live',type:'live'});
+    for(const x of (Array.isArray(vod)?vod:[]))output.push({name:x.name||'Película',url:streamUrl(x.stream_id,'movie',x.container_extension||'mp4'),group:catName(vodCats,x.category_id),group_title:catName(vodCats,x.category_id),logo:x.stream_icon||'',media_type:'movie',type:'movie'});
     for(const x of (Array.isArray(series)?series:[]))output.push({name:x.name||'Serie',url:'',group:catName(seriesCats,x.category_id),group_title:catName(seriesCats,x.category_id),logo:x.cover||'',media_type:'series',type:'series',series_id:x.series_id});
     return output.filter(x=>x.url);
   }
@@ -225,8 +225,9 @@ app.post('/api/customer/devices/claim',customerAuth,async(req,res)=>{
   const client=await pool.connect();
   try{
     await client.query('BEGIN');
-    const codeRow=await client.query('SELECT * FROM device_codes WHERE code=$1 AND consumed_at IS NULL AND expires_at>NOW() FOR UPDATE',[code]);
+    const codeRow=await client.query('SELECT c.*,d.customer_id AS current_owner FROM device_codes c JOIN devices d ON d.device_key=c.device_key WHERE c.code=$1 AND c.consumed_at IS NULL AND c.expires_at>NOW() FOR UPDATE OF c,d',[code]);
     if(!codeRow.rowCount){await client.query('ROLLBACK');return fail(res,404,'El código venció o ya fue utilizado.');}
+    if(codeRow.rows[0].current_owner && String(codeRow.rows[0].current_owner)!==String(req.customer.id)){await client.query('ROLLBACK');return fail(res,409,'Este dispositivo ya pertenece a otra cuenta.');}
     const list=await client.query('SELECT id FROM playlists WHERE id=$1 AND customer_id=$2',[playlistId,req.customer.id]);
     if(!list.rowCount){await client.query('ROLLBACK');return fail(res,404,'La lista seleccionada no existe en tu cuenta.');}
     await client.query('UPDATE devices SET customer_id=$1,playlist_id=$2,active=TRUE,revision=revision+1 WHERE device_key=$3',[req.customer.id,playlistId,codeRow.rows[0].device_key]);
@@ -279,7 +280,7 @@ app.post('/api/app/activate',async(req,res)=>{
     await client.query('BEGIN');
     const r=await client.query(`SELECT c.id,d.device_key,d.active,d.playlist_id
       FROM device_codes c JOIN devices d ON d.device_key=c.device_key
-      WHERE c.code=$1 AND c.device_key=$2 AND c.consumed_at IS NOT NULL AND d.active=TRUE AND d.playlist_id IS NOT NULL AND d.token_hash IS NULL
+      WHERE c.code=$1 AND c.device_key=$2 AND c.consumed_at IS NOT NULL AND c.expires_at>NOW() AND d.active=TRUE AND d.playlist_id IS NOT NULL AND d.token_hash IS NULL
       ORDER BY c.created_at DESC LIMIT 1 FOR UPDATE`,[code,deviceKey]);
     if(!r.rowCount){await client.query('ROLLBACK');return fail(res,403,'Primero vincula este código desde el Panel de cliente y vuelve a intentarlo.');}
     await client.query('UPDATE devices SET token_hash=$1,activated_at=COALESCE(activated_at,NOW()),last_seen_at=NOW() WHERE device_key=$2',[sha(token),deviceKey]);
