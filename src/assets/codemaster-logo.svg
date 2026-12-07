@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="250" viewBox="0 0 720 250" fill="none">
+<defs>
+ <linearGradient id="g" x1="22" y1="18" x2="206" y2="210" gradientUnits="userSpaceOnUse"><stop stop-color="#9A68FF"/><stop offset=".48" stop-color="#477DFF"/><stop offset="1" stop-color="#4DE2E7"/></linearGradient>
+ <linearGradient id="p" x1="88" y1="70" x2="153" y2="160" gradientUnits="userSpaceOnUse"><stop stop-color="#B9A0FF"/><stop offset="1" stop-color="#42E1EE"/></linearGradient>
+ <filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="8" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+<g transform="translate(8 8)" filter="url(#glow)">
+ <path d="M65 40 45 14M163 40l20-26" stroke="url(#g)" stroke-width="9" stroke-linecap="round"/>
+ <rect x="20" y="38" width="170" height="156" rx="38" fill="#101A31" stroke="url(#g)" stroke-width="9"/>
+ <rect x="35" y="53" width="140" height="126" rx="27" fill="#111E38" stroke="#83B9FF" stroke-opacity=".28" stroke-width="2"/>
+ <path d="M88 85c0-7 8-11 14-7l48 29c6 4 6 12 0 16l-48 29c-6 4-14 0-14-7V85Z" fill="url(#p)"/>
+ <path d="M9 112c0-43 35-78 78-78M201 112c0-43-35-78-78-78" stroke="url(#g)" stroke-width="3" stroke-linecap="round" opacity=".55"/>
+</g>
+<text x="232" y="112" fill="#F4F7FF" font-family="Arial, sans-serif" font-size="62" font-weight="800" letter-spacing="-2">CodeMaster</text>
+<rect x="594" y="61" width="108" height="62" rx="15" fill="url(#g)"/>
+<text x="648" y="105" text-anchor="middle" fill="#07101E" font-family="Arial, sans-serif" font-size="43" font-weight="900">TV</text>
+<text x="237" y="157" fill="#76DCEB" font-family="Arial, sans-serif" font-size="19" font-weight="700" letter-spacing="5">TU TV, EN UN SOLO LUGAR</text>
+</svg>

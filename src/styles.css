@@ -23,3 +23,15 @@
 
 /* Estado y diagnóstico básico del reproductor */
 .player-status{padding:8px 16px 2px;color:#8ea5c8;font-size:10px;min-height:23px}.player-status[data-state=good]{color:#75d6b1}.player-status[data-state=warning]{color:#e7c078}.player-status[data-state=error]{color:#f08d8d}
+
+/* Identidad visual CodeMaster TV */
+.brand{padding:0 5px 42px;min-height:76px}
+.brand-logo{display:block;width:100%;max-width:205px;height:auto;object-fit:contain;object-position:left center}
+.activation-logo{display:block;width:min(100%,310px);height:auto;margin:0 0 32px;filter:drop-shadow(0 8px 25px #4c7cff35)}
+.loading-brand{min-height:66px}
+.loading-brand img{display:block;width:min(100%,280px);height:auto;max-height:75px;object-fit:contain}
+.loading-orbit-core{padding:8px;background:linear-gradient(135deg,#477cff,#55d5e8)}
+.loading-orbit-core img{display:block;width:100%;height:100%;object-fit:contain}
+.hero-logo-mark{position:absolute;width:190px;height:190px;right:115px;top:70px;object-fit:contain;filter:drop-shadow(0 0 28px #58bfff55)}
+@media(max-width:1100px){.brand-logo{max-width:170px}}
+@media(max-width:650px){.hero-logo-mark{width:120px;height:120px;right:22px;top:105px;opacity:.75}.activation-logo{width:min(100%,250px)}}
