@@ -37,8 +37,9 @@ const q = (text, values=[]) => pool.query(text, values);
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
 const randomToken = () => crypto.randomBytes(32).toString('base64url');
 function encryptSecret(value){
-  const key=Buffer.from(process.env.PLAYLIST_ENCRYPTION_KEY||'', 'base64');
-  if(key.length!==32) throw new Error('PLAYLIST_ENCRYPTION_KEY debe contener 32 bytes en base64.');
+  const secret=process.env.PLAYLIST_ENCRYPTION_KEY||'';
+  if(secret.length<32) throw new Error('PLAYLIST_ENCRYPTION_KEY no está configurada correctamente.');
+  const key=crypto.createHash('sha256').update(secret).digest();
   const iv=crypto.randomBytes(12), cipher=crypto.createCipheriv('aes-256-gcm',key,iv);
   const encrypted=Buffer.concat([cipher.update(value,'utf8'),cipher.final()]);
   return 'enc:'+Buffer.concat([iv,cipher.getAuthTag(),encrypted]).toString('base64');
