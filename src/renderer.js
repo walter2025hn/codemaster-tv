@@ -43,7 +43,7 @@ function playItem(item){
  $('playerTitle').textContent=item.name;$('playerError').textContent='';$('playerModal').classList.remove('hidden');stopPlayback();
  const url=normalizeUrl(item.url);if(!url){$('playerError').textContent='La dirección del contenido no es válida.';return;}
  if(video.canPlayType('application/vnd.apple.mpegurl')){video.src=url;}
- else if(window.Hls&&Hls.isSupported()&&(/\.m3u8($|\?)/i.test(url)||item.type==='hls')){hls=new Hls({enableWorker:true});hls.loadSource(url);hls.attachMedia(video);hls.on(Hls.Events.ERROR,(_,data)=>{if(data.fatal)$('playerError').textContent='No se pudo reproducir esta fuente. Comprueba que esté disponible y autorizada.';});}
+ else if(window.Hls&&Hls.isSupported()&&(/\.m3u8($|\?)/i.test(url)||item.type==='hls')){hls=new Hls({enableWorker:true});hls.loadSource(url);hls.attachMedia(video);hls.on(Hls.Events.ERROR,(_,data)=>{if(data.fatal)$('playerError').textContent='No se pudo reproducir esta fuente. Contacta al administrador si el problema continúa.';});}
  else{video.src=url;}
  video.play().catch(()=>{$('playerError').textContent='Pulsa reproducir. Si no inicia, este formato puede no ser compatible con el reproductor.';});
 }
@@ -64,7 +64,7 @@ async function syncFromServer(){
  const token=localStorage.getItem('cm_device_token');if(!token)throw new Error('Este dispositivo todavía no está activado.');
  const result=await apiRequest('/api/app/sync',{headers:{Authorization:'Bearer '+token}});
  if(result.status!=='active')throw new Error('La licencia no está activa. Contacta al administrador.');
- if(Array.isArray(result.items))entries=result.items.map((x,i)=>({...x,id:i,url:normalizeUrl(x.url)})).filter(x=>x.url);
+ if(!Array.isArray(result.items))throw new Error('El servidor no asignó una lista a este dispositivo.');entries=result.items.map((x,i)=>({...x,id:i,url:normalizeUrl(x.url)})).filter(x=>x.url);
  $('catalogHint').textContent=entries.length+' elementos sincronizados';
  renderCatalog();return result;
 }
@@ -73,5 +73,5 @@ activationInput.addEventListener('keydown',e=>{if(e.key==='Enter')requestActivat
 $('activateTop').addEventListener('click',showActivation);$('openActivation').addEventListener('click',showActivation);
 $('syncButton').addEventListener('click',async()=>{try{await syncFromServer();$('catalogHint').textContent='Lista sincronizada correctamente';}catch(e){$('catalogHint').textContent=e.message;}});
 $('settingsButton').addEventListener('click',()=>{const value=prompt('Dirección HTTPS de la API de CodeMaster TV:',apiBase);if(value!==null){const clean=value.trim().replace(/\/$/,'');if(clean&&!/^https:\/\//i.test(clean)){message.textContent='Por seguridad, la API debe usar HTTPS.';return;}apiBase=clean;localStorage.setItem('cm_api_base',apiBase);message.textContent='Dirección del servidor guardada.';showActivation();}});
-async function initialize(){const savedList=localStorage.getItem('cm_local_m3u');if(savedList)entries=parseM3U(savedList);try{deviceInfo=await window.codeMaster.getDeviceInfo();}catch{deviceInfo={platform:window.codeMaster?.platform||'unknown'};}const token=localStorage.getItem('cm_device_token');if(token&&apiBase){try{await syncFromServer();showCatalog('Inicio');return;}catch{localStorage.removeItem('cm_device_token');}}showActivation();}
+async function initialize(){try{deviceInfo=await window.codeMaster.getDeviceInfo();}catch{deviceInfo={platform:window.codeMaster?.platform||'unknown'};}const token=localStorage.getItem('cm_device_token');if(token&&apiBase){try{await syncFromServer();showCatalog('Inicio');return;}catch{localStorage.removeItem('cm_device_token');}}showActivation();}
 initialize();
