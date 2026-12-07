@@ -1,0 +1,202 @@
+import 'dotenv/config';
+import express from 'express';
+import helmet from 'helmet';
+import cors from 'cors';
+import rateLimit from 'express-rate-limit';
+import argon2 from 'argon2';
+import crypto from 'node:crypto';
+import pg from 'pg';
+
+const { Pool } = pg;
+const app = express();
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: process.env.DATABASE_URL?.includes('render.com') || process.env.NODE_ENV === 'production'
+    ? { rejectUnauthorized: false } : undefined
+});
+const PORT = Number(process.env.PORT || 10000);
+const SESSION_DAYS = 30;
+const CODE_TTL_MS = 10 * 60 * 1000;
+
+app.set('trust proxy', 1);
+app.use(helmet({ crossOriginResourcePolicy: false }));
+app.use(cors({
+  origin: (origin, cb) => {
+    if (!origin || origin === 'null' || /^https:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) ||
+        /^https:\/\/walter2025hn\.github\.io$/.test(origin)) return cb(null, true);
+    return cb(new Error('Origen no permitido'));
+  },
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Cached-Revision'],
+  methods: ['GET','POST','PUT','DELETE','OPTIONS']
+}));
+app.use(express.json({ limit: '2mb' }));
+app.use('/api/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false }));
+app.use('/api/app', rateLimit({ windowMs: 60 * 1000, limit: 90, standardHeaders: true, legacyHeaders: false }));
+
+const q = (text, values=[]) => pool.query(text, values);
+const sha = value => crypto.createHash('sha256').update(value).digest('hex');
+const randomToken = () => crypto.randomBytes(32).toString('base64url');
+const clean = value => String(value ?? '').trim();
+const fail = (res, status, error) => res.status(status).json({ error });
+const validEmail = value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+
+async function customerAuth(req,res,next) {
+  try {
+    const token = (req.headers.authorization || '').replace(/^Bearer\s+/i,'');
+    if (!token) return fail(res,401,'Inicia sesión para continuar.');
+    const result = await q('SELECT c.id,c.name,c.email FROM customer_sessions s JOIN customers c ON c.id=s.customer_id WHERE s.token_hash=$1 AND s.expires_at>NOW()', [sha(token)]);
+    if (!result.rowCount) return fail(res,401,'La sesión venció. Inicia sesión nuevamente.');
+    req.customer = result.rows[0];
+    next();
+  } catch (e) { next(e); }
+}
+async function deviceAuth(req,res,next) {
+  try {
+    const token = (req.headers.authorization || '').replace(/^Bearer\s+/i,'');
+    if (!token) return fail(res,401,'Dispositivo no autorizado.');
+    const result = await q('SELECT d.*,p.source,p.format,p.name AS playlist_name FROM devices d LEFT JOIN playlists p ON p.id=d.playlist_id WHERE d.token_hash=$1 AND d.active=TRUE', [sha(token)]);
+    if (!result.rowCount) return fail(res,401,'La licencia no está activa.');
+    req.device = result.rows[0];
+    next();
+  } catch (e) { next(e); }
+}
+async function ensureSchema() {
+  const fs = await import('node:fs/promises');
+  await q(await fs.readFile(new URL('../schema.sql', import.meta.url), 'utf8'));
+}
+app.get('/api/health', async (_req,res) => {
+  await q('SELECT 1');
+  res.json({ status:'ok', service:'CodeMaster TV API' });
+});
+
+app.post('/api/auth/register', async (req,res) => {
+  const name=clean(req.body?.name), email=clean(req.body?.email).toLowerCase(), password=String(req.body?.password ?? '');
+  if(name.length<2 || name.length>80) return fail(res,400,'Escribe un nombre válido.');
+  if(!validEmail(email) || email.length>254) return fail(res,400,'Correo electrónico no válido.');
+  if(password.length<10 || password.length>200) return fail(res,400,'La contraseña debe tener al menos 10 caracteres.');
+  try {
+    const hash=await argon2.hash(password);
+    const result=await q('INSERT INTO customers(name,email,password_hash) VALUES($1,$2,$3) RETURNING id,name,email',[name,email,hash]);
+    const token=randomToken();
+    await q('INSERT INTO customer_sessions(token_hash,customer_id,expires_at) VALUES($1,$2,NOW()+($3 * INTERVAL \'1 day\'))',[sha(token),result.rows[0].id,SESSION_DAYS]);
+    res.status(201).json({token,user:result.rows[0]});
+  } catch(e) { if(e.code==='23505') return fail(res,409,'Ese correo ya está registrado.'); throw e; }
+});
+app.post('/api/auth/login', async (req,res) => {
+  const email=clean(req.body?.email).toLowerCase(), password=String(req.body?.password ?? '');
+  const result=await q('SELECT id,name,email,password_hash FROM customers WHERE email=$1',[email]);
+  if(!result.rowCount || !(await argon2.verify(result.rows[0].password_hash,password))) return fail(res,401,'Correo o contraseña incorrectos.');
+  const user={id:result.rows[0].id,name:result.rows[0].name,email:result.rows[0].email};
+  const token=randomToken();
+  await q('INSERT INTO customer_sessions(token_hash,customer_id,expires_at) VALUES($1,$2,NOW()+($3 * INTERVAL \'1 day\'))',[sha(token),user.id,SESSION_DAYS]);
+  res.json({token,user});
+});
+app.post('/api/auth/logout',customerAuth,async(req,res)=>{
+  const token=req.headers.authorization.replace(/^Bearer\s+/i,'');
+  await q('DELETE FROM customer_sessions WHERE token_hash=$1',[sha(token)]);
+  res.json({ok:true});
+});
+app.get('/api/me',customerAuth,(req,res)=>res.json({user:req.customer}));
+
+app.get('/api/customer/lists',customerAuth,async(req,res)=>{
+  const r=await q('SELECT id,name,format,created_at,updated_at FROM playlists WHERE customer_id=$1 ORDER BY created_at DESC',[req.customer.id]);
+  res.json({items:r.rows});
+});
+app.post('/api/customer/lists',customerAuth,async(req,res)=>{
+  const name=clean(req.body?.name),format=clean(req.body?.format).toLowerCase(),source=clean(req.body?.source);
+  if(name.length<2||name.length>80) return fail(res,400,'El nombre de la lista debe tener entre 2 y 80 caracteres.');
+  if(!['m3u','xtream'].includes(format)) return fail(res,400,'Formato de lista no válido.');
+  if(!source||source.length>12000) return fail(res,400,'Faltan los datos de la lista o son demasiado largos.');
+  const r=await q('INSERT INTO playlists(customer_id,name,format,source) VALUES($1,$2,$3,$4) RETURNING id,name,format,created_at',[req.customer.id,name,format,source]);
+  res.status(201).json({item:r.rows[0]});
+});
+app.put('/api/customer/lists/:id',customerAuth,async(req,res)=>{
+  const name=clean(req.body?.name),format=clean(req.body?.format).toLowerCase(),source=clean(req.body?.source);
+  if(name.length<2||name.length>80||!['m3u','xtream'].includes(format)||!source||source.length>12000) return fail(res,400,'Revisa los datos de la lista.');
+  const r=await q('UPDATE playlists SET name=$1,format=$2,source=$3,updated_at=NOW() WHERE id=$4 AND customer_id=$5 RETURNING id,name,format,created_at,updated_at',[name,format,source,req.params.id,req.customer.id]);
+  if(!r.rowCount)return fail(res,404,'Lista no encontrada.');
+  await q('UPDATE devices SET revision=revision+1 WHERE playlist_id=$1',[req.params.id]);
+  res.json({item:r.rows[0]});
+});
+app.delete('/api/customer/lists/:id',customerAuth,async(req,res)=>{
+  const r=await q('DELETE FROM playlists WHERE id=$1 AND customer_id=$2 RETURNING id',[req.params.id,req.customer.id]);
+  if(!r.rowCount)return fail(res,404,'Lista no encontrada.');
+  await q('UPDATE devices SET playlist_id=NULL,active=FALSE,token_hash=NULL,revision=revision+1 WHERE playlist_id=$1',[req.params.id]);
+  res.json({ok:true});
+});
+app.get('/api/customer/devices',customerAuth,async(req,res)=>{
+  const r=await q(`SELECT d.device_key AS id,d.name,d.platform,d.activated_at,d.last_seen_at,d.active,
+    p.id AS playlist_id,p.name AS playlist_name
+    FROM devices d LEFT JOIN playlists p ON p.id=d.playlist_id
+    WHERE d.customer_id=$1 ORDER BY d.activated_at DESC NULLS LAST`,[req.customer.id]);
+  res.json({items:r.rows});
+});
+app.post('/api/customer/devices/claim',customerAuth,async(req,res)=>{
+  const code=clean(req.body?.code).toUpperCase(), playlistId=Number(req.body?.playlistId);
+  if(!/^[A-Z0-9]{8}$/.test(code)||!Number.isSafeInteger(playlistId))return fail(res,400,'Código o lista no válidos.');
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const codeRow=await client.query('SELECT * FROM device_codes WHERE code=$1 AND consumed_at IS NULL AND expires_at>NOW() FOR UPDATE',[code]);
+    if(!codeRow.rowCount){await client.query('ROLLBACK');return fail(res,404,'El código venció o ya fue utilizado.');}
+    const list=await client.query('SELECT id FROM playlists WHERE id=$1 AND customer_id=$2',[playlistId,req.customer.id]);
+    if(!list.rowCount){await client.query('ROLLBACK');return fail(res,404,'La lista seleccionada no existe en tu cuenta.');}
+    await client.query('UPDATE devices SET customer_id=$1,playlist_id=$2,active=TRUE,revision=revision+1 WHERE device_key=$3',[req.customer.id,playlistId,codeRow.rows[0].device_key]);
+    await client.query('UPDATE device_codes SET consumed_at=NOW() WHERE id=$1',[codeRow.rows[0].id]);
+    await client.query('COMMIT');
+    res.json({ok:true,message:'Dispositivo vinculado. Ahora abre CodeMaster TV para completar la activación.'});
+  }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
+});
+app.post('/api/customer/devices/:id/deactivate',customerAuth,async(req,res)=>{
+  const r=await q('UPDATE devices SET active=FALSE,token_hash=NULL,revision=revision+1 WHERE device_key=$1 AND customer_id=$2 RETURNING device_key',[req.params.id,req.customer.id]);
+  if(!r.rowCount)return fail(res,404,'Dispositivo no encontrado.');
+  res.json({ok:true});
+});
+
+app.post('/api/app/device-code',async(req,res)=>{
+  const device=req.body?.device||{};
+  const deviceKey=clean(device.deviceId||device.id||device.fingerprint);
+  if(deviceKey.length<8||deviceKey.length>200)return fail(res,400,'No se pudo identificar este dispositivo.');
+  const name=clean(device.name||device.hostname||'Windows PC').slice(0,100);
+  const platform=clean(device.platform||'Windows').slice(0,80);
+  await q(`INSERT INTO devices(device_key,name,platform) VALUES($1,$2,$3)
+    ON CONFLICT(device_key) DO UPDATE SET name=EXCLUDED.name,platform=EXCLUDED.platform`,[deviceKey,name,platform]);
+  const code=crypto.randomBytes(5).toString('hex').slice(0,8).toUpperCase();
+  const expiresAt=new Date(Date.now()+CODE_TTL_MS);
+  try{await q('INSERT INTO device_codes(code,device_key,expires_at) VALUES($1,$2,$3)',[code,deviceKey,expiresAt]);}
+  catch(e){if(e.code==='23505')return fail(res,503,'No se pudo generar un código único. Inténtalo de nuevo.');throw e;}
+  res.json({code,expiresAt:expiresAt.toISOString()});
+});
+app.post('/api/app/activate',async(req,res)=>{
+  const code=clean(req.body?.code).toUpperCase();
+  const device=req.body?.device||{};
+  const deviceKey=clean(device.deviceId||device.id||device.fingerprint);
+  if(!/^[A-Z0-9]{8}$/.test(code)||!deviceKey)return fail(res,400,'Código o dispositivo no válidos.');
+  const token=randomToken();
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const r=await client.query(`SELECT c.id,d.device_key,d.active,d.playlist_id
+      FROM device_codes c JOIN devices d ON d.device_key=c.device_key
+      WHERE c.code=$1 AND c.device_key=$2 AND c.consumed_at IS NOT NULL AND d.active=TRUE AND d.playlist_id IS NOT NULL
+      ORDER BY c.created_at DESC LIMIT 1 FOR UPDATE`,[code,deviceKey]);
+    if(!r.rowCount){await client.query('ROLLBACK');return fail(res,403,'Primero vincula este código desde el Panel de cliente y vuelve a intentarlo.');}
+    await client.query('UPDATE devices SET token_hash=$1,activated_at=COALESCE(activated_at,NOW()),last_seen_at=NOW() WHERE device_key=$2',[sha(token),deviceKey]);
+    await client.query('COMMIT');
+    res.json({token});
+  }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
+});
+app.get('/api/app/sync',deviceAuth,async(req,res)=>{
+  await q('UPDATE devices SET last_seen_at=NOW() WHERE device_key=$1',[req.device.device_key]);
+  const revision=String(req.device.revision);
+  if(req.headers['x-cached-revision']===revision)return res.json({status:'active',unchanged:true});
+  res.json({status:'active',items:[],revision});
+});
+
+app.use((err,_req,res,_next)=>{
+  console.error('API error:',err.message);
+  if(res.headersSent)return;
+  res.status(500).json({error:'Error interno del servidor. Inténtalo más tarde.'});
+});
+await ensureSchema();
+app.listen(PORT,'0.0.0.0',()=>console.log(`CodeMaster TV API listening on ${PORT}`));
