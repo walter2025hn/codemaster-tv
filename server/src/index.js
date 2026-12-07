@@ -36,6 +36,85 @@ app.use('/api/app', rateLimit({ windowMs: 60 * 1000, limit: 90, standardHeaders:
 const q = (text, values=[]) => pool.query(text, values);
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
 const randomToken = () => crypto.randomBytes(32).toString('base64url');
+function decryptSecret(value){
+  if(!String(value).startsWith('enc:')) throw new Error('La lista guardada no tiene el formato cifrado esperado.');
+  const secret=process.env.PLAYLIST_ENCRYPTION_KEY||'';
+  if(secret.length<32) throw new Error('PLAYLIST_ENCRYPTION_KEY no está configurada correctamente.');
+  const key=crypto.createHash('sha256').update(secret).digest();
+  const data=Buffer.from(value.slice(4),'base64');
+  const iv=data.subarray(0,12), tag=data.subarray(12,28), body=data.subarray(28);
+  const decipher=crypto.createDecipheriv('aes-256-gcm',key,iv);decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(body),decipher.final()]).toString('utf8');
+}
+async function fetchPlaylistText(rawUrl){
+  const url=new URL(rawUrl);
+  if(!['http:','https:'].includes(url.protocol)) throw new Error('La dirección de la lista debe usar HTTP o HTTPS.');
+  if(url.username||url.password) throw new Error('No incluyas credenciales dentro de la URL.');
+  const host=url.hostname.toLowerCase();
+  if(host==='localhost'||host.endsWith('.localhost')||host.endsWith('.local')||
+     /^(127\\.|10\\.|192\\.168\\.|169\\.254\\.|0\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.)/.test(host)||host==='::1')
+    throw new Error('La dirección del servidor de listas no está permitida.');
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
+  try{
+    const response=await fetch(url,{signal:controller.signal,headers:{'User-Agent':'CodeMasterTV/1.0','Accept':'application/x-mpegURL,text/plain,*/*'}});
+    if(!response.ok)throw new Error('El servidor de la lista respondió HTTP '+response.status+'.');
+    const type=response.headers.get('content-type')||'';
+    if(type.includes('text/html'))throw new Error('La dirección devolvió una página web, no una lista.');
+    const reader=response.body.getReader();let size=0,chunks=[];
+    while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>25*1024*1024){controller.abort();throw new Error('La lista supera el límite de 25 MB.');}chunks.push(value);}
+    return new TextDecoder('utf-8').decode(Buffer.concat(chunks));
+  }finally{clearTimeout(timer);}
+}
+function parseM3U(text){
+  const lines=text.replace(/^\\uFEFF/,'').split(/\\r?\\n/),items=[];let meta='';
+  for(const lineRaw of lines){
+    const line=lineRaw.trim();if(!line)continue;
+    if(line.startsWith('#EXTINF')){meta=line;continue;}
+    if(line.startsWith('#'))continue;
+    if(!/^https?:\\/\\//i.test(line)){meta='';continue;}
+    const attr=(name)=>{const m=meta.match(new RegExp(name+'="([^"]*)"','i'));return m?m[1]:'';};
+    const comma=meta.indexOf(','),name=(comma>=0?meta.slice(comma+1).trim():'')||line;
+    const group=attr('group-title')||'';
+    const item={name,url:line,group,group_title:group,logo:attr('tvg-logo'),media_type:'',type:''};
+    const g=group.toLowerCase();
+    if(/series|serie|temporada|episodio/.test(g))item.media_type='series';
+    else if(/movie|pelicula|cine|vod|film/.test(g))item.media_type='movie';
+    else if(/live|canal|tv|deporte|radio/.test(g))item.media_type='live';
+    items.push(item);meta='';
+  }
+  return items;
+}
+async function loadAssignedCatalog(device){
+  if(!device.source)throw new Error('El dispositivo no tiene una lista asignada.');
+  const source=decryptSecret(device.source);
+  if(device.format==='m3u'){
+    const text=await fetchPlaylistText(source);
+    if(!/^\\s*#EXTM3U/i.test(text))throw new Error('El contenido recibido no parece una lista M3U válida.');
+    return parseM3U(text);
+  }
+  if(device.format==='xtream'){
+    let cfg;try{cfg=JSON.parse(source);}catch{throw new Error('Los datos Xtream guardados no son válidos.');}
+    const base=new URL(cfg.server);
+    if(!['http:','https:'].includes(base.protocol)||!cfg.username||!cfg.password)throw new Error('Faltan los datos de conexión Xtream.');
+    const api=new URL('/player_api.php',base);
+    api.searchParams.set('username',cfg.username);api.searchParams.set('password',cfg.password);
+    const get=async(action)=>{
+      const u=new URL(api);if(action)u.searchParams.set('action',action);
+      const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
+      try{const r=await fetch(u,{signal:controller.signal,headers:{'User-Agent':'CodeMasterTV/1.0'}});if(!r.ok)throw new Error('Error al consultar el servidor Xtream.');return await r.json();}finally{clearTimeout(timer);}
+    };
+    const [liveCats,vodCats,seriesCats]=await Promise.all([get('get_live_categories'),get('get_vod_categories'),get('get_series_categories')]);
+    const [live,vod,series]=await Promise.all([get('get_live_streams'),get('get_vod_streams'),get('get_series')]);
+    const catName=(cats,id)=>String((Array.isArray(cats)?cats:[]).find(c=>String(c.category_id)===String(id))?.category_name||'');
+    const streamUrl=(id,ext)=>{const u=new URL('/'+(ext==='live'?'live':ext==='movie'?'movie':'series')+'/'+encodeURIComponent(cfg.username)+'/'+encodeURIComponent(cfg.password)+'/'+encodeURIComponent(id)+(ext==='movie'?'.mp4':ext==='live'?'.m3u8':''),base);return u.href;};
+    const output=[];
+    for(const x of (Array.isArray(live)?live:[]))output.push({name:x.name||'Canal',url:streamUrl(x.stream_id,'live'),group:catName(liveCats,x.category_id),group_title:catName(liveCats,x.category_id),logo:x.stream_icon||'',media_type:'live',type:'live'});
+    for(const x of (Array.isArray(vod)?vod:[]))output.push({name:x.name||'Película',url:streamUrl(x.stream_id,'movie'),group:catName(vodCats,x.category_id),group_title:catName(vodCats,x.category_id),logo:x.stream_icon||'',media_type:'movie',type:'movie'});
+    for(const x of (Array.isArray(series)?series:[]))output.push({name:x.name||'Serie',url:'',group:catName(seriesCats,x.category_id),group_title:catName(seriesCats,x.category_id),logo:x.cover||'',media_type:'series',type:'series',series_id:x.series_id});
+    return output.filter(x=>x.url);
+  }
+  throw new Error('Formato de lista no compatible.');
+}
 function encryptSecret(value){
   const secret=process.env.PLAYLIST_ENCRYPTION_KEY||'';
   if(secret.length<32) throw new Error('PLAYLIST_ENCRYPTION_KEY no está configurada correctamente.');
@@ -212,7 +291,13 @@ app.get('/api/app/sync',deviceAuth,async(req,res)=>{
   await q('UPDATE devices SET last_seen_at=NOW() WHERE device_key=$1',[req.device.device_key]);
   const revision=String(req.device.revision);
   if(req.headers['x-cached-revision']===revision)return res.json({status:'active',unchanged:true});
-  res.json({status:'active',items:[],revision,notice:'La sincronización del catálogo requiere el módulo de importación de listas.'});
+  try{
+    const items=await loadAssignedCatalog(req.device);
+    res.json({status:'active',items,revision});
+  }catch(error){
+    console.error('Playlist sync failed:',error.message);
+    fail(res,502,'No se pudo importar la lista asignada: '+error.message);
+  }
 });
 
 app.use((err,_req,res,_next)=>{
