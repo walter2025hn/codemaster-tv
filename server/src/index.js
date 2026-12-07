@@ -147,6 +147,15 @@ app.post('/api/customer/devices/claim',customerAuth,async(req,res)=>{
     res.json({ok:true,message:'Dispositivo vinculado. Ahora abre CodeMaster TV para completar la activación.'});
   }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
 });
+app.put('/api/customer/devices/:id/playlist',customerAuth,async(req,res)=>{
+  const playlistId=Number(req.body?.playlistId);
+  if(!Number.isSafeInteger(playlistId))return fail(res,400,'Selecciona una lista válida.');
+  const list=await q('SELECT id FROM playlists WHERE id=$1 AND customer_id=$2',[playlistId,req.customer.id]);
+  if(!list.rowCount)return fail(res,404,'La lista no existe en tu cuenta.');
+  const r=await q('UPDATE devices SET playlist_id=$1,revision=revision+1 WHERE device_key=$2 AND customer_id=$3 AND active=TRUE RETURNING device_key',[playlistId,req.params.id,req.customer.id]);
+  if(!r.rowCount)return fail(res,404,'Dispositivo activo no encontrado.');
+  res.json({ok:true});
+});
 app.post('/api/customer/devices/:id/deactivate',customerAuth,async(req,res)=>{
   const r=await q('UPDATE devices SET active=FALSE,token_hash=NULL,revision=revision+1 WHERE device_key=$1 AND customer_id=$2 RETURNING device_key',[req.params.id,req.customer.id]);
   if(!r.rowCount)return fail(res,404,'Dispositivo no encontrado.');
@@ -182,7 +191,7 @@ app.post('/api/app/activate',async(req,res)=>{
     await client.query('BEGIN');
     const r=await client.query(`SELECT c.id,d.device_key,d.active,d.playlist_id
       FROM device_codes c JOIN devices d ON d.device_key=c.device_key
-      WHERE c.code=$1 AND c.device_key=$2 AND c.consumed_at IS NOT NULL AND d.active=TRUE AND d.playlist_id IS NOT NULL
+      WHERE c.code=$1 AND c.device_key=$2 AND c.consumed_at IS NOT NULL AND d.active=TRUE AND d.playlist_id IS NOT NULL AND d.token_hash IS NULL
       ORDER BY c.created_at DESC LIMIT 1 FOR UPDATE`,[code,deviceKey]);
     if(!r.rowCount){await client.query('ROLLBACK');return fail(res,403,'Primero vincula este código desde el Panel de cliente y vuelve a intentarlo.');}
     await client.query('UPDATE devices SET token_hash=$1,activated_at=COALESCE(activated_at,NOW()),last_seen_at=NOW() WHERE device_key=$2',[sha(token),deviceKey]);
@@ -194,7 +203,7 @@ app.get('/api/app/sync',deviceAuth,async(req,res)=>{
   await q('UPDATE devices SET last_seen_at=NOW() WHERE device_key=$1',[req.device.device_key]);
   const revision=String(req.device.revision);
   if(req.headers['x-cached-revision']===revision)return res.json({status:'active',unchanged:true});
-  res.json({status:'active',items:[],revision});
+  res.json({status:'active',items:[],revision,notice:'La sincronización del catálogo requiere el módulo de importación de listas.'});
 });
 
 app.use((err,_req,res,_next)=>{
