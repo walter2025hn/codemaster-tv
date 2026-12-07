@@ -27,9 +27,9 @@
 <div id="auth" class="auth-wrap"><div class="auth-card">
  <div class="brand"><div class="mark">▶</div><span>CodeMaster <span style="color:var(--cyan)">TV</span></span></div>
  <div class="eyebrow" style="margin-top:25px">PORTAL DE CLIENTE</div><h1 id="authTitle">Bienvenido</h1><p class="sub" id="authSub">Accede para administrar tus listas y dispositivos.</p>
- <form id="authForm"><div class="field hidden" id="nameField"><label>Nombre completo</label><input id="fullName" autocomplete="name" placeholder="Tu nombre"></div><div class="field"><label>Correo electrónico</label><input id="email" type="email" required placeholder="correo@ejemplo.com"></div><div class="field"><label>Contraseña</label><input id="password" type="password" required minlength="8" placeholder="Mínimo 8 caracteres"></div><button class="btn full" id="authSubmit">Iniciar sesión</button></form>
+ <form id="authForm"><div class="field hidden" id="nameField"><label>Nombre completo</label><input id="fullName" autocomplete="name" placeholder="Tu nombre"></div><div class="field"><label>Correo electrónico</label><input id="email" type="email" required placeholder="correo@ejemplo.com"></div><div class="field"><label>Contraseña</label><input id="password" type="password" required minlength="10" placeholder="Mínimo 8 caracteres"></div><button class="btn full" id="authSubmit">Iniciar sesión</button></form>
  <p class="auth-switch"><span id="switchText">¿No tienes cuenta?</span> <button class="link" id="switchAuth" type="button">Crear cuenta</button></p>
- <div class="notice">Prototipo visual: el registro, las sesiones y las contraseñas aún necesitan el servidor seguro. No uses aquí una contraseña real.</div>
+ <div class="notice">Conexión segura con el servidor CodeMaster TV. Usa una contraseña propia y no la compartas.</div>
 </div></div>
 <div id="app" class="app hidden">
  <aside class="sidebar"><div class="brand"><div class="mark">▶</div><span>CodeMaster <span style="color:var(--cyan)">TV</span></span></div>
@@ -45,7 +45,7 @@
   <div class="section-head"><div><h2>Dispositivos recientes</h2><p>Estado, lista asignada y administración rápida.</p></div><button class="btn secondary" data-go="devices">Ver todos</button></div><div class="panel" id="homeDevices"></div>
   <div class="section-head"><div><h2>Tus listas</h2><p>Las listas guardadas pueden asignarse individualmente a cada dispositivo.</p></div><button class="btn secondary" data-go="lists">Administrar listas</button></div><div class="grid" id="homeLists"></div>
  </section>
- <section id="page-lists" class="hidden"><div class="section-head"><div><h2>Mis listas</h2><p>Guarda varias fuentes autorizadas y administra sus datos.</p></div><button class="btn" id="addList">＋ Añadir lista</button></div><div class="grid" id="listGrid"></div><p class="footnote">Los datos de acceso Xtream son sensibles. En producción se guardarán cifrados en el servidor, nunca en el navegador. En esta demo solo se guarda información de muestra.</p></section>
+ <section id="page-lists" class="hidden"><div class="section-head"><div><h2>Mis listas</h2><p>Guarda varias fuentes autorizadas y administra sus datos.</p></div><button class="btn" id="addList">＋ Añadir lista</button></div><div class="grid" id="listGrid"></div><p class="footnote">Los datos de acceso se cifran en el servidor. Añadiremos la importación y sincronización del catálogo en el siguiente módulo.</p></section>
  <section id="page-devices" class="hidden">
   <div class="hero"><div class="eyebrow">VINCULACIÓN SEGURA</div><h2>Activa CodeMaster TV en tu equipo.</h2><p>Abre la aplicación Windows. El código temporal aparece automáticamente en la pantalla de activación, dura 10 minutos y se renueva. Escríbelo aquí para vincular el equipo a una lista.</p><button class="btn" id="linkDevice">＋ Vincular dispositivo</button></div>
   <div class="notice warn" style="margin:0 0 16px">El código temporal lo genera el servidor para la aplicación Windows. Debe ser único globalmente, de un solo uso y expirar a los 10 minutos. La garantía contra códigos repetidos requiere la base de datos del servidor; esta web no inventa códigos locales.</div>
@@ -57,30 +57,98 @@
 </div>
 <div id="modalRoot"></div><div id="toastRoot"></div>
 <script>
-const $=id=>document.getElementById(id);let mode='login',user=null,lists=[],devices=[],page='home';
-const read=(k,d)=>{try{return JSON.parse(localStorage.getItem('cm_customer_'+k))??d}catch{return d}};const write=(k,v)=>localStorage.setItem('cm_customer_'+k,JSON.stringify(v));
+const $=id=>document.getElementById(id);
+let mode='login',user=null,lists=[],devices=[],page='home';
+let apiBase=localStorage.getItem('cm_customer_api')||'';
+let token=localStorage.getItem('cm_customer_token')||'';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function toast(t){$('toastRoot').innerHTML='<div class="toast">'+esc(t)+'</div>';setTimeout(()=>$('toastRoot').innerHTML='',2600)}
-function save(){write('lists',lists);write('devices',devices)}
+function toast(t){$('toastRoot').innerHTML='<div class="toast">'+esc(t)+'</div>';setTimeout(()=>$('toastRoot').innerHTML='',3000)}
+async function api(path,options={}) {
+ if(!apiBase) {
+   const value=prompt('Pega la URL HTTPS de la API de CodeMaster TV (Render).');
+   if(!value)return Promise.reject(new Error('Falta configurar el servidor.'));
+   apiBase=value.trim().replace(/\/$/,'');
+   if(!/^https:\/\//i.test(apiBase))throw new Error('La dirección debe comenzar con https://');
+   localStorage.setItem('cm_customer_api',apiBase);
+ }
+ const headers={'Content-Type':'application/json',...(options.headers||{})};
+ if(token)headers.Authorization='Bearer '+token;
+ const response=await fetch(apiBase+path,{...options,headers});
+ const data=await response.json().catch(()=>({}));
+ if(!response.ok)throw new Error(data.error||'No se pudo completar la solicitud.');
+ return data;
+}
 function authMode(m){mode=m;$('nameField').classList.toggle('hidden',m!=='register');$('authTitle').textContent=m==='register'?'Crea tu cuenta':'Bienvenido';$('authSub').textContent=m==='register'?'Regístrate para administrar tus listas y dispositivos.':'Accede a tu panel de cliente.';$('authSubmit').textContent=m==='register'?'Crear cuenta':'Iniciar sesión';$('switchText').textContent=m==='register'?'¿Ya tienes cuenta?':'¿No tienes cuenta?';$('switchAuth').textContent=m==='register'?'Iniciar sesión':'Crear cuenta'}
 $('switchAuth').onclick=()=>authMode(mode==='login'?'register':'login');
-$('authForm').onsubmit=e=>{e.preventDefault();const email=$('email').value.trim();user={name:mode==='register'?$('fullName').value.trim():email.split('@')[0],email};lists=read('lists',[]);devices=read('devices',[]);$('auth').classList.add('hidden');$('app').classList.remove('hidden');renderAll();toast('Sesión de demostración iniciada')};
-$('logout').onclick=()=>{user=null;$('app').classList.add('hidden');$('auth').classList.remove('hidden');$('password').value=''};
+$('authForm').onsubmit=async e=>{
+ e.preventDefault();const email=$('email').value.trim(),password=$('password').value;
+ try{
+  if(mode==='register'){
+   const name=$('fullName').value.trim();
+   const r=await api('/api/auth/register',{method:'POST',body:JSON.stringify({name,email,password})});
+   token=r.token;user=r.user;
+  }else{
+   const r=await api('/api/auth/login',{method:'POST',body:JSON.stringify({email,password})});
+   token=r.token;user=r.user;
+  }
+  localStorage.setItem('cm_customer_token',token);$('password').value='';
+  await loadDashboard();
+ }catch(err){toast(err.message)}
+};
+async function loadDashboard(){
+ const me=await api('/api/me');user=me.user;
+ const [lr,dr]=await Promise.all([api('/api/customer/lists'),api('/api/customer/devices')]);
+ lists=lr.items||[];devices=dr.items||[];
+ $('auth').classList.add('hidden');$('app').classList.remove('hidden');renderAll();
+}
+$('logout').onclick=async()=>{try{await api('/api/auth/logout',{method:'POST'})}catch{}token='';user=null;localStorage.removeItem('cm_customer_token');$('app').classList.add('hidden');$('auth').classList.remove('hidden');$('password').value=''};
 function go(p){page=p;['home','lists','devices','account'].forEach(x=>$('page-'+x).classList.toggle('hidden',x!==p));document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===p));const n={home:'Resumen',lists:'Mis listas',devices:'Mis dispositivos',account:'Mi cuenta'};$('pageTitle').textContent=n[p];$('crumb').textContent=n[p];renderAll()}
 document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>go(b.dataset.page));document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.dataset.go));$('quickAdd').onclick=$('addList').onclick=()=>openListModal();
-function openListModal(id=null){const old=lists.find(x=>x.id===id);modal('<div class="modal-head"><h2>'+(old?'Editar lista':'Añadir una lista')+'</h2><button class="close" onclick="closeModal()">×</button></div><p class="sub">Añade una lista M3U o una cuenta Xtream que tengas autorización para usar.</p><div class="field"><label>Nombre de la lista</label><input id="lName" value="'+esc(old?.name||'')+'" placeholder="Ej. Mi lista familiar"></div><div class="field"><label>Tipo de conexión</label><select id="lType" onchange="toggleListFields()"><option value="M3U" '+(old?.type!=='Xtream'?'selected':'')+'>M3U</option><option value="Xtream" '+(old?.type==='Xtream'?'selected':'')+'>Xtream Codes</option></select></div><div id="m3uFields"><div class="field"><label>URL M3U</label><input id="lUrl" value="'+esc(old?.url||'')+'" placeholder="https://servidor/playlist.m3u"></div></div><div id="xtreamFields" class="hidden"><div class="field"><label>URL del servidor</label><input id="xServer" placeholder="https://servidor:puerto"></div><div class="two"><div class="field"><label>Usuario</label><input id="xUser" autocomplete="off"></div><div class="field"><label>Contraseña</label><input id="xPass" type="password" autocomplete="new-password"></div></div><div class="notice warn">Por seguridad, los datos Xtream no se guardan en este prototipo. La conexión real los enviará cifrados al backend.</div></div><div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="saveList">Guardar</button></div>');
-toggleListFields();$('saveList').onclick=()=>{const name=$('lName').value.trim(),type=$('lType').value;if(!name){toast('Escribe el nombre de la lista');return}let url='';if(type==='M3U'){url=$('lUrl').value.trim();if(!/^https?:\/\//i.test(url)){toast('Escribe una URL M3U válida');return}}else{const server=$('xServer').value.trim(),u=$('xUser').value.trim(),p=$('xPass').value;if(!server||!u||!p){toast('Completa servidor, usuario y contraseña');return}toast('Xtream requiere backend seguro; no se guardaron credenciales');return}if(old){Object.assign(old,{name,type,url})}else{lists.push({id:crypto.randomUUID?crypto.randomUUID():String(Date.now()),name,type,url,createdAt:new Date().toISOString()})}save();closeModal();renderAll();toast(old?'Lista actualizada':'Lista guardada en demostración')}}
-function toggleListFields(){const x=$('lType').value==='Xtream';$('m3uFields').classList.toggle('hidden',x);$('xtreamFields').classList.toggle('hidden',!x)}
-function deleteList(id){if(!confirm('¿Eliminar esta lista? Los dispositivos que la usan quedarán sin lista asignada.'))return;lists=lists.filter(x=>x.id!==id);devices=devices.map(d=>d.listId===id?{...d,listId:null}:d);save();renderAll();toast('Lista eliminada')}
-function listOptions(selected){return lists.map(l=>'<option value="'+esc(l.id)+'" '+(l.id===selected?'selected':'')+'>'+esc(l.name)+' · '+esc(l.type)+'</option>').join('')}
-function openDeviceModal(){if(!lists.length){toast('Primero añade una lista');go('lists');return}modal('<div class="modal-head"><h2>Vincular dispositivo</h2><button class="close" onclick="closeModal()">×</button></div><p class="sub">Introduce el código temporal que aparece en CodeMaster TV para Windows.</p><div class="field"><label>Código de activación de 10 minutos</label><input id="deviceCode" maxlength="16" autocomplete="off" placeholder="CÓDIGO MOSTRADO EN WINDOWS" style="text-transform:uppercase;letter-spacing:2px;font-weight:850"></div><div class="field"><label>Nombre para identificar el equipo (opcional)</label><input id="deviceName" placeholder="Ej. PC de sala"></div><div class="field"><label>Lista que tendrá este dispositivo</label><select id="deviceListChoice">'+listOptions(lists[0].id)+'</select></div><div class="notice">El servidor comprobará que el código existe, no ha caducado y no se ha utilizado. Al vincularlo, quedará asociado a una sola lista.</div><div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="confirmDevice">Enviar solicitud</button></div>');$('confirmDevice').onclick=()=>{const code=$('deviceCode').value.trim().toUpperCase(),name=$('deviceName').value.trim()||'Equipo Windows',listId=$('deviceListChoice').value;if(!/^[A-Z0-9-]{6,16}$/.test(code)){toast('Introduce el código mostrado en Windows');return}devices.push({id:crypto.randomUUID?crypto.randomUUID():String(Date.now()),name,code,listId,status:'Pendiente de servidor',createdAt:new Date().toISOString(),lastActivity:null});save();closeModal();renderAll();go('devices');toast('Solicitud de demostración; aún no se ha activado')}}
+function openListModal(id=null){
+ const old=lists.find(x=>String(x.id)===String(id));
+ modal('<div class="modal-head"><h2>'+(old?'Editar lista':'Añadir una lista')+'</h2><button class="close" onclick="closeModal()">×</button></div><p class="sub">Añade una lista M3U o Xtream que tengas autorización para usar.</p><div class="field"><label>Nombre de la lista</label><input id="lName" value="'+esc(old?.name||'')+'" placeholder="Ej. Mi lista familiar"></div><div class="field"><label>Tipo de conexión</label><select id="lType"><option value="m3u" '+(old?.format!=='xtream'?'selected':'')+'>M3U</option><option value="xtream" '+(old?.format==='xtream'?'selected':'')+'>Xtream Codes</option></select></div><div class="field"><label>URL M3U o datos de conexión</label><textarea id="lSource" rows="4" style="width:100%;background:#0b1425;border:1px solid #2a3c5c;border-radius:10px;padding:11px 12px;color:white" placeholder="URL M3U o JSON de conexión Xtream"></textarea></div><div class="notice">Los datos se envían al servidor mediante HTTPS y se cifran antes de guardarse.</div><div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="saveList">Guardar</button></div>');
+ if(old)$('lSource').value=''; 
+ $('saveList').onclick=async()=>{
+  const name=$('lName').value.trim(),format=$('lType').value,source=$('lSource').value.trim();
+  if(!name||!source){toast('Completa el nombre y los datos de la lista');return}
+  if(format==='m3u'&&!/^https?:\/\//i.test(source)){toast('Introduce una URL M3U válida');return}
+  if(format==='xtream'){toast('Para Xtream, introduce los datos en formato JSON cuando el servidor admita esa conexión.');return}
+  try{
+   const body={name,format,source};
+   if(old)await api('/api/customer/lists/'+old.id,{method:'PUT',body:JSON.stringify(body)});
+   else await api('/api/customer/lists',{method:'POST',body:JSON.stringify(body)});
+   await reloadData();closeModal();toast(old?'Lista actualizada':'Lista guardada en tu cuenta');
+  }catch(e){toast(e.message)}
+ };
+}
+function deleteList(id){if(!confirm('¿Eliminar esta lista? Los dispositivos que la tengan asignada se desactivarán.'))return;api('/api/customer/lists/'+id,{method:'DELETE'}).then(async()=>{await reloadData();toast('Lista eliminada')}).catch(e=>toast(e.message))}
+function listOptions(selected){return lists.map(l=>'<option value="'+esc(l.id)+'" '+(String(l.id)===String(selected)?'selected':'')+'>'+esc(l.name)+' · '+esc(l.format.toUpperCase())+'</option>').join('')}
+function openDeviceModal(){
+ if(!lists.length){toast('Primero añade una lista');go('lists');return}
+ modal('<div class="modal-head"><h2>Vincular dispositivo</h2><button class="close" onclick="closeModal()">×</button></div><p class="sub">Introduce el código temporal que aparece en CodeMaster TV para Windows.</p><div class="field"><label>Código de activación de 10 minutos</label><input id="deviceCode" maxlength="8" autocomplete="off" placeholder="AB12CD34" style="text-transform:uppercase;letter-spacing:2px;font-weight:850"></div><div class="field"><label>Lista que tendrá este dispositivo</label><select id="deviceListChoice">'+listOptions(lists[0].id)+'</select></div><div class="notice">El código se verifica en el servidor. Al vincularlo, el dispositivo queda asociado a una sola lista.</div><div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="confirmDevice">Vincular dispositivo</button></div>');
+ $('confirmDevice').onclick=async()=>{const code=$('deviceCode').value.trim().toUpperCase(),playlistId=Number($('deviceListChoice').value);if(!/^[A-Z0-9]{8}$/.test(code)){toast('El código debe tener 8 caracteres');return}try{await api('/api/customer/devices/claim',{method:'POST',body:JSON.stringify({code,playlistId})});await reloadData();closeModal();go('devices');toast('Dispositivo vinculado. Completa la activación en Windows.') }catch(e){toast(e.message)}};
+}
 $('linkDevice').onclick=openDeviceModal;
-function changeDeviceList(id){const d=devices.find(x=>x.id===id);if(!d||!lists.length){toast('Añade una lista primero');return}modal('<div class="modal-head"><h2>Cambiar lista asignada</h2><button class="close" onclick="closeModal()">×</button></div><p class="sub">El equipo '+esc(d.name)+' recibirá una sola lista al sincronizarse.</p><div class="field"><label>Nueva lista</label><select id="changeList">'+listOptions(d.listId)+'</select></div><div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="applyList">Guardar asignación</button></div>');$('applyList').onclick=()=>{d.listId=$('changeList').value;d.listName=lists.find(l=>l.id===d.listId)?.name;d.status='Cambio pendiente de sincronización';save();closeModal();renderAll();toast('Cambio guardado en demostración')}}
-function deactivateDevice(id){const d=devices.find(x=>x.id===id);if(!d||!confirm('¿Desactivar '+d.name+'? En producción el servidor revocará su autorización.'))return;d.status='Desactivación pendiente de servidor';save();renderAll();toast('Solicitud de desactivación de demostración')}
-function removeDevice(id){if(!confirm('¿Quitar este dispositivo de la lista?'))return;devices=devices.filter(x=>x.id!==id);save();renderAll()}
-function renderLists(){const html=lists.map(l=>'<article class="list-card"><div class="card-top"><h3>'+esc(l.name)+'</h3><span class="tag">'+esc(l.type)+'</span></div><p>'+(l.type==='M3U'?esc(l.url):'Credenciales protegidas por servidor')+'</p><div class="actions"><button class="btn secondary small" onclick="openListModal(\''+l.id+'\')">Editar</button><button class="btn danger small" onclick="deleteList(\''+l.id+'\')">Eliminar</button></div></article>').join('');$('listGrid').innerHTML=html||'<div class="panel empty" style="grid-column:1/-1"><div class="big">▤</div><strong>Aún no tienes listas</strong>Añade una lista para poder asignarla a tus dispositivos.<br><button class="btn" style="margin-top:14px" onclick="openListModal()">＋ Añadir lista</button></div>';$('homeLists').innerHTML=lists.slice(0,3).map(l=>'<div class="list-card"><div class="card-top"><h3>'+esc(l.name)+'</h3><span class="tag">'+esc(l.type)+'</span></div><p>Disponible para asignar a dispositivos</p></div>').join('')||'<div class="panel empty" style="grid-column:1/-1">Todavía no has guardado listas.</div>'}
-function renderDevices(){const html=devices.map(d=>{const l=lists.find(x=>x.id===d.listId);return '<div class="device"><div class="device-main"><div class="device-icon">▣</div><div><strong>'+esc(d.name)+'</strong><small>Lista: '+esc(l?.name||'Sin lista asignada')+' · Vinculado: '+(d.createdAt?new Date(d.createdAt).toLocaleDateString():'Pendiente')+'</small><small>Última actividad: '+(d.lastActivity?esc(d.lastActivity):'Aún no reportada')+'</small></div></div><div class="device-actions"><span class="tag '+(d.status==='Activo'?'good':'warn')+'">'+esc(d.status)+'</span><button class="btn secondary small" onclick="changeDeviceList(\''+d.id+'\')">Cambiar lista</button><button class="btn danger small" onclick="deactivateDevice(\''+d.id+'\')">Desactivar</button><button class="btn ghost small" onclick="removeDevice(\''+d.id+'\')">Quitar</button></div></div>'}).join('');$('deviceList').innerHTML=html||'<div class="empty"><div class="big">▣</div><strong>No hay dispositivos vinculados</strong>Abre la aplicación Windows y usa el código temporal que aparece en su pantalla.</div>'}
-function renderAll(){if(!user)return;$('sideName').textContent=user.name;$('avatar').textContent=(user.name||'C').charAt(0).toUpperCase();$('statLists').textContent=lists.length;$('statDevices').textContent=devices.length;$('statActive').textContent=devices.filter(d=>d.status==='Activo').length;$('accountName').value=user.name;$('accountEmail').value=user.email;renderLists();renderDevices();$('homeDevices').innerHTML=devices.length?devices.slice(0,3).map(d=>'<div class="device"><div class="device-main"><div class="device-icon">▣</div><div><strong>'+esc(d.name)+'</strong><small>Lista: '+esc(lists.find(l=>l.id===d.listId)?.name||'Sin lista')+'</small></div></div><span class="tag '+(d.status==='Activo'?'good':'warn')+'">'+esc(d.status)+'</span></div>').join(''):'<div class="empty">Todavía no has vinculado dispositivos.</div>'}
-$('saveAccount').onclick=()=>{user.name=$('accountName').value.trim()||user.name;$('sideName').textContent=user.name;$('avatar').textContent=user.name.charAt(0).toUpperCase();toast('Cambios aplicados en esta demostración')};
-function modal(content){$('modalRoot').innerHTML='<div class="modal-backdrop" onclick="if(event.target===this)closeModal()"><div class="modal">'+content+'</div></div>'}function closeModal(){$('modalRoot').innerHTML=''}
+function changeDeviceList(id){const d=devices.find(x=>x.id===id);if(!d||!lists.length){toast('Añade una lista primero');return}modal('<div class="modal-head"><h2>Cambiar lista asignada</h2><button class="close" onclick="closeModal()">×</button></div><p class="sub">El equipo recibirá una sola lista al sincronizarse.</p><div class="field"><label>Nueva lista</label><select id="changeList">'+listOptions(d.playlist_id)+'</select></div><div class="modal-actions"><button class="btn ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="applyList">Guardar asignación</button></div>');$('applyList').onclick=async()=>{try{await api('/api/customer/devices/'+encodeURIComponent(id)+'/playlist',{method:'PUT',body:JSON.stringify({playlistId:Number($('changeList').value)})});await reloadData();closeModal();toast('Lista asignada correctamente')}catch(e){toast(e.message)}}}
+function deactivateDevice(id){if(!confirm('¿Desactivar este dispositivo?'))return;api('/api/customer/devices/'+encodeURIComponent(id)+'/deactivate',{method:'POST'}).then(async()=>{await reloadData();toast('Dispositivo desactivado')}).catch(e=>toast(e.message))}
+function removeDevice(id){deactivateDevice(id)}
+function renderLists(){
+ const html=lists.map(l=>'<article class="list-card"><div class="card-top"><h3>'+esc(l.name)+'</h3><span class="tag">'+esc(l.format.toUpperCase())+'</span></div><p>Guardada en tu cuenta · '+new Date(l.created_at).toLocaleDateString()+'</p><div class="actions"><button class="btn danger small" onclick="deleteList('+l.id+')">Eliminar</button></div></article>').join('');
+ $('listGrid').innerHTML=html||'<div class="panel empty" style="grid-column:1/-1"><div class="big">▤</div><strong>Aún no tienes listas</strong>Añade una lista para asignarla a tus dispositivos.<br><button class="btn" style="margin-top:14px" onclick="openListModal()">＋ Añadir lista</button></div>';
+ $('homeLists').innerHTML=lists.slice(0,3).map(l=>'<div class="list-card"><div class="card-top"><h3>'+esc(l.name)+'</h3><span class="tag">'+esc(l.format.toUpperCase())+'</span></div><p>Disponible para asignar a dispositivos</p></div>').join('')||'<div class="panel empty" style="grid-column:1/-1">Todavía no has guardado listas.</div>';
+}
+function renderDevices(){
+ const html=devices.map(d=>'<div class="device"><div class="device-main"><div class="device-icon">▣</div><div><strong>'+esc(d.name||'Equipo Windows')+'</strong><small>Lista: '+esc(d.playlist_name||'Sin lista asignada')+'</small><small>Última actividad: '+(d.last_seen_at?new Date(d.last_seen_at).toLocaleString():'Aún no reportada')+'</small></div></div><div class="device-actions"><span class="tag '+(d.active?'good':'warn')+'">'+(d.active?'Activo':'Inactivo')+'</span>'+(d.active?'<button class="btn secondary small" onclick="changeDeviceList(\''+esc(d.id)+'\')">Cambiar lista</button><button class="btn danger small" onclick="deactivateDevice(\''+esc(d.id)+'\')">Desactivar</button>':'')+'</div></div>').join('');
+ $('deviceList').innerHTML=html||'<div class="empty"><div class="big">▣</div><strong>No hay dispositivos vinculados</strong>Abre la aplicación Windows y usa el código temporal que aparece en su pantalla.</div>';
+}
+function renderAll(){
+ if(!user)return;$('sideName').textContent=user.name;$('avatar').textContent=(user.name||'C').charAt(0).toUpperCase();$('statLists').textContent=lists.length;$('statDevices').textContent=devices.length;$('statActive').textContent=devices.filter(d=>d.active).length;$('accountName').value=user.name;$('accountEmail').value=user.email;renderLists();renderDevices();
+ $('homeDevices').innerHTML=devices.slice(0,3).map(d=>'<div class="device"><div class="device-main"><div class="device-icon">▣</div><div><strong>'+esc(d.name||'Equipo Windows')+'</strong><small>Lista: '+esc(d.playlist_name||'Sin lista')+'</small></div></div><span class="tag '+(d.active?'good':'warn')+'">'+(d.active?'Activo':'Inactivo')+'</span></div>').join('')||'<div class="empty">Todavía no has vinculado dispositivos.</div>';
+}
+async function reloadData(){const [lr,dr]=await Promise.all([api('/api/customer/lists'),api('/api/customer/devices')]);lists=lr.items||[];devices=dr.items||[];renderAll()}
+$('saveAccount').onclick=()=>toast('La edición de perfil estará disponible en una próxima actualización.');
+function modal(content){$('modalRoot').innerHTML='<div class="modal-backdrop" onclick="if(event.target===this)closeModal()"><div class="modal">'+content+'</div></div>'}
+function closeModal(){$('modalRoot').innerHTML=''}
+async function boot(){if(!token)return;try{await loadDashboard()}catch(e){token='';localStorage.removeItem('cm_customer_token');toast('Inicia sesión nuevamente: '+e.message)}}
+authMode('login');boot();
 </script></body></html>
