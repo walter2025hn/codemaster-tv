@@ -20,3 +20,6 @@
 .loading-skeletons{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:30px auto 20px;max-width:470px}.loading-skeletons div{height:105px;border-radius:9px;background:linear-gradient(100deg,#17253a 20%,#263c5b 40%,#17253a 60%);background-size:200% 100%;animation:cm-shimmer 1.5s linear infinite}.loading-footnote{font-size:9px;color:#687a96}
 @keyframes cm-spin{to{transform:rotate(360deg)}}@keyframes cm-progress{0%{transform:translateX(-110%)}100%{transform:translateX(310%)}}@keyframes cm-shimmer{to{background-position:-200% 0}}
 @media(max-width:650px){.loading-panel{padding:32px 20px}.loading-skeletons{gap:7px}.loading-skeletons div{height:80px}}
+
+/* Estado y diagnóstico básico del reproductor */
+.player-status{padding:8px 16px 2px;color:#8ea5c8;font-size:10px;min-height:23px}.player-status[data-state=good]{color:#75d6b1}.player-status[data-state=warning]{color:#e7c078}.player-status[data-state=error]{color:#f08d8d}

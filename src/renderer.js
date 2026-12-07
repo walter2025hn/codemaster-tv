@@ -10,6 +10,12 @@ let activeSection=localStorage.getItem('cm_last_section')||'Inicio';
 let backBusy=false;
 let favorites=new Set(JSON.parse(localStorage.getItem('cm_favorites')||'[]'));
 let hls=null;
+let hlsRetryTimer=null;
+let hlsNetworkRetries=0;
+let hlsMediaRecoveries=0;
+const HLS_MAX_NETWORK_RETRIES=3;
+const HLS_MAX_MEDIA_RECOVERIES=2;
+const LIVE_TARGET_LATENCY_SECONDS=5;
 let apiBase=localStorage.getItem('cm_api_base')||'';
 let deviceInfo=null;
 let sessionAuthorized=false;
@@ -130,15 +136,70 @@ function renderCatalog(){
  }
  appendNextCatalogPage(catalogRenderVersion);
 }
-function stopPlayback(){if(hls){hls.destroy();hls=null;}video.pause();video.removeAttribute('src');video.load();}
+function setPlayerStatus(text,state='info'){const el=$('playerStatus');if(!el)return;el.textContent=text;el.dataset.state=state;}
+function stopPlayback(){if(hlsRetryTimer){clearTimeout(hlsRetryTimer);hlsRetryTimer=null;}if(hls){hls.destroy();hls=null;}hlsNetworkRetries=0;hlsMediaRecoveries=0;video.pause();video.removeAttribute('src');video.load();setPlayerStatus('Reproductor listo','info');}
 function playItem(item){
  if(!sessionAuthorized){$('catalogHint').textContent='Verifica la conexión con el servidor antes de reproducir.';return;}
  $('playerTitle').textContent=item.name;$('playerError').textContent='';$('playerModal').classList.remove('hidden');stopPlayback();
  const url=normalizeUrl(item.url);if(!url){$('playerError').textContent='La dirección del contenido no es válida.';return;}
- if(video.canPlayType('application/vnd.apple.mpegurl')){video.src=url;}
- else if(window.Hls&&Hls.isSupported()&&(/\.m3u8($|\?)/i.test(url)||item.type==='hls')){hls=new Hls({enableWorker:true});hls.loadSource(url);hls.attachMedia(video);hls.on(Hls.Events.ERROR,(_,data)=>{if(data.fatal)$('playerError').textContent='No se pudo reproducir esta fuente. Contacta al administrador si el problema continúa.';});}
- else{video.src=url;}
- video.play().catch(()=>{$('playerError').textContent='Pulsa reproducir. Si no inicia, este formato puede no ser compatible con el reproductor.';});
+ const isHls=/\.m3u8($|\?)/i.test(url)||item.type==='hls';
+ const isLive=classifyMediaItem(item)==='live';
+ if(window.Hls&&Hls.isSupported()&&isHls){
+  // Buffer moderado para equipos modestos. En canales en directo se intenta mantener
+  // el cabezal unos 5 segundos detrás del borde más reciente de la emisión.
+  const config={
+   enableWorker:true,
+   lowLatencyMode:false,
+   maxBufferLength:25,
+   maxMaxBufferLength:40,
+   maxBufferSize:30*1000*1000,
+   backBufferLength:10,
+   capLevelToPlayerSize:true
+  };
+  if(isLive){
+   config.liveSyncDuration=LIVE_TARGET_LATENCY_SECONDS;
+   config.liveMaxLatencyDuration=15;
+   config.maxLiveSyncPlaybackRate=1.05;
+  }
+  hls=new Hls(config);
+  hls.loadSource(url);hls.attachMedia(video);
+  hls.on(Hls.Events.MANIFEST_PARSED,()=>{
+   setPlayerStatus(isLive?'Directo · objetivo de retraso 5 s':'Reproduciendo','good');
+   video.play().catch(()=>setPlayerStatus('Pulsa reproducir para iniciar','info'));
+  });
+  hls.on(Hls.Events.FRAG_BUFFERED,()=>setPlayerStatus('Reproduciendo · buffer activo','good'));
+  hls.on(Hls.Events.ERROR,(_,data)=>{
+   if(!data.fatal){
+    if(data.details===Hls.ErrorDetails.BUFFER_STALLED_ERROR)setPlayerStatus('Recuperando buffer…','warning');
+    return;
+   }
+   if(data.type===Hls.ErrorTypes.NETWORK_ERROR){
+    if(hlsNetworkRetries>=HLS_MAX_NETWORK_RETRIES){
+     setPlayerStatus('Fuente sin respuesta','error');
+     $('playerError').textContent='La fuente no está entregando datos después de varios intentos. Comprueba la conexión o contacta al administrador.';
+     return;
+    }
+    const delay=Math.min(4000,1000*Math.pow(2,hlsNetworkRetries));
+    hlsNetworkRetries++;
+    setPlayerStatus('Reconectando ('+hlsNetworkRetries+'/'+HLS_MAX_NETWORK_RETRIES+')…','warning');
+    if(hlsRetryTimer)clearTimeout(hlsRetryTimer);
+    hlsRetryTimer=setTimeout(()=>{if(hls){hls.startLoad();hlsRetryTimer=null;}},delay);
+   }else if(data.type===Hls.ErrorTypes.MEDIA_ERROR){
+    if(hlsMediaRecoveries>=HLS_MAX_MEDIA_RECOVERIES){
+     setPlayerStatus('Error de decodificación','error');
+     $('playerError').textContent='El equipo o el formato de la fuente no pudo recuperar la reproducción.';
+     return;
+    }
+    hlsMediaRecoveries++;
+    setPlayerStatus('Recuperando reproductor…','warning');
+    hls.recoverMediaError();
+   }else{
+    setPlayerStatus('No se puede reproducir esta fuente','error');
+    $('playerError').textContent='La fuente o el formato no son compatibles. Contacta al administrador si el problema continúa.';
+   }
+  });
+ }else if(video.canPlayType('application/vnd.apple.mpegurl')){video.src=url;setPlayerStatus(isLive?'Directo · reproducción nativa':'Reproduciendo','good');video.play().catch(()=>setPlayerStatus('Pulsa reproducir para iniciar','info'));}
+ else{video.src=url;setPlayerStatus('Reproducción estándar','info');video.play().catch(()=>{$('playerError').textContent='Pulsa reproducir. Si no inicia, este formato puede no ser compatible con el reproductor.';});}
 }
 $('closePlayer').addEventListener('click',()=>{$('playerModal').classList.add('hidden');stopPlayback();});
 $('playerModal').addEventListener('click',e=>{if(e.target===$('playerModal')){$('playerModal').classList.add('hidden');stopPlayback();}});
