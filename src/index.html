@@ -46,6 +46,12 @@
           <input id="activationCode" maxlength="32" autocomplete="off" placeholder="Ej. ABCD-1234-EFGH" spellcheck="false">
           <button id="activateButton" class="primary-button">Continuar <span>→</span></button>
           <div id="activationMessage" class="message" role="status">La validación con el servidor se habilitará al configurar la API.</div>
+          <div id="deviceCodeCard" style="margin-top:22px;padding:16px;border:1px solid #2b456b;border-radius:14px;background:#101d32">
+            <div style="display:flex;justify-content:space-between;gap:10px;align-items:center"><b style="font-size:12px;color:#c5d7f3">CÓDIGO PARA VINCULAR ESTE EQUIPO</b><span id="deviceCodeState" style="font-size:10px;color:#f4d58b">Esperando servidor</span></div>
+            <div id="deviceCodeValue" style="font-size:25px;letter-spacing:5px;font-weight:900;text-align:center;padding:12px 0;color:#35d7ee">—— —— ——</div>
+            <div style="display:flex;justify-content:space-between;gap:8px;color:#91a4c2;font-size:11px"><span>Se renueva cada 10 minutos</span><b id="deviceCodeTimer">--:--</b></div>
+            <div id="deviceCodeHelp" style="font-size:10px;color:#8297b8;margin-top:9px">El código único se solicita al servidor; no se genera localmente.</div>
+          </div>
           <div class="secure-note"><span>◇</span> La activación se validará de forma segura con el servidor de CodeMaster TV.</div>
         </div>
       </section>
