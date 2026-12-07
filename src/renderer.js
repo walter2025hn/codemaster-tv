@@ -206,6 +206,33 @@ $('playerModal').addEventListener('click',e=>{if(e.target===$('playerModal')){$(
 $('catalogSearch').addEventListener('input',()=>{clearTimeout(catalogSearchTimer);catalogSearchTimer=setTimeout(renderCatalog,180);});
 document.querySelectorAll('.nav-item[data-view]').forEach(button=>button.addEventListener('click',()=>{document.querySelectorAll('.nav-item[data-view]').forEach(x=>x.classList.remove('active'));button.classList.add('active');const view=button.dataset.view;showCatalog(view==='live'?'TV en vivo':view==='movies'?'Películas':view==='series'?'Series':view==='favorites'?'Favoritos':'Inicio');}));
 async function apiRequest(path,options={}){if(!apiBase)throw new Error('Falta configurar la dirección del servidor.');const response=await fetch(apiBase.replace(/\/$/,'')+path,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||'Error de conexión con el servidor');return data;}
+let deviceCodeExpiryMs=0;
+let deviceCodeRefreshBusy=false;
+let deviceCodeTicker=null;
+async function refreshDeviceCode(){
+ const value=$('deviceCodeValue'),state=$('deviceCodeState'),help=$('deviceCodeHelp'),timer=$('deviceCodeTimer');
+ if(!apiBase){value.textContent='NO DISPONIBLE';state.textContent='Servidor pendiente';timer.textContent='--:--';help.textContent='Configura la dirección HTTPS de la API en Configuración para solicitar un código temporal.';return;}
+ if(!deviceInfo||deviceCodeRefreshBusy)return;
+ deviceCodeRefreshBusy=true;state.textContent='Generando…';help.textContent='Solicitando un código único al servidor de CodeMaster TV.';
+ try{
+  const result=await apiRequest('/api/app/device-code',{method:'POST',body:JSON.stringify({device:deviceInfo})});
+  if(!result.code||!result.expiresAt)throw new Error('El servidor no devolvió un código y vencimiento válidos.');
+  const expiry=typeof result.expiresAt==='number'?(result.expiresAt<1000000000000?result.expiresAt*1000:result.expiresAt):Date.parse(result.expiresAt);
+  if(!Number.isFinite(expiry)||expiry<=Date.now())throw new Error('El servidor devolvió un vencimiento inválido.');
+  value.textContent=String(result.code).toUpperCase();deviceCodeExpiryMs=expiry;state.textContent='Código disponible';state.style.color='#75e7bd';help.textContent='Compártelo solo desde esta pantalla. Es de un solo uso y vence automáticamente.';
+ }catch(error){value.textContent='—— —— ——';state.textContent='Sin conexión';state.style.color='#ff9aaa';timer.textContent='--:--';help.textContent=error.message;}
+ finally{deviceCodeRefreshBusy=false;}
+}
+function startDeviceCodeTicker(){
+ if(deviceCodeTicker)clearInterval(deviceCodeTicker);
+ deviceCodeTicker=setInterval(()=>{
+  if(!deviceCodeExpiryMs)return;
+  const left=Math.max(0,deviceCodeExpiryMs-Date.now());
+  const mins=String(Math.floor(left/60000)).padStart(2,'0'),secs=String(Math.floor((left%60000)/1000)).padStart(2,'0');
+  $('deviceCodeTimer').textContent=mins+':'+secs;
+  if(left===0){deviceCodeExpiryMs=0;refreshDeviceCode();}
+ },1000);
+}
 async function apiRequestWithProgress(path,options={},onProgress=()=>{}){
  const response=await fetch(apiBase.replace(/\/$/,'')+path,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});
  const total=Number(response.headers.get('Content-Length'))||0;
@@ -247,9 +274,10 @@ $('activateButton').addEventListener('click',requestActivation);
 activationInput.addEventListener('keydown',e=>{if(e.key==='Enter')requestActivation();});
 $('activateTop').addEventListener('click',showActivation);$('openActivation').addEventListener('click',showActivation);
 $('syncButton').addEventListener('click',async()=>{try{await syncFromServer();$('catalogHint').textContent='Lista sincronizada correctamente';}catch(e){$('catalogHint').textContent=e.message;}});
-$('settingsButton').addEventListener('click',()=>{const value=prompt('Dirección HTTPS de la API de CodeMaster TV:',apiBase);if(value!==null){const clean=value.trim().replace(/\/$/,'');if(clean&&!/^https:\/\//i.test(clean)){message.textContent='Por seguridad, la API debe usar HTTPS.';return;}apiBase=clean;localStorage.setItem('cm_api_base',apiBase);message.textContent='Dirección del servidor guardada.';showActivation();}});
+$('settingsButton').addEventListener('click',()=>{const value=prompt('Dirección HTTPS de la API de CodeMaster TV:',apiBase);if(value!==null){const clean=value.trim().replace(/\/$/,'');if(clean&&!/^https:\/\//i.test(clean)){message.textContent='Por seguridad, la API debe usar HTTPS.';return;}apiBase=clean;localStorage.setItem('cm_api_base',apiBase);message.textContent='Dirección del servidor guardada.';showActivation();refreshDeviceCode();}});
 async function initialize(){
  try{deviceInfo=await window.codeMaster.getDeviceInfo();}catch{deviceInfo={platform:window.codeMaster?.platform||'unknown'};}
+ startDeviceCodeTicker();refreshDeviceCode();
  const token=localStorage.getItem('cm_device_token');
  if(token){
   try{
