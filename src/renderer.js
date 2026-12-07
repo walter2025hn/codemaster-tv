@@ -1,5 +1,6 @@
 const activationView=document.getElementById('activationView');
 const catalogView=document.getElementById('catalogView');
+const loadingView=document.getElementById('loadingView');
 const activationInput=document.getElementById('activationCode');
 const message=document.getElementById('activationMessage');
 const grid=document.getElementById('catalogGrid');
@@ -16,8 +17,10 @@ let catalogRevision=localStorage.getItem('cm_catalog_revision')||'';
 const CATALOG_CACHE_KEY='cm_assigned_catalog_cache';
 
 const $=id=>document.getElementById(id);
-function showActivation(){catalogView.classList.add('hidden');activationView.classList.remove('hidden');$('pageName').textContent='Activación';localStorage.setItem('cm_last_section','Activación');}
-function showCatalog(section='Inicio'){activeSection=section;localStorage.setItem('cm_last_section',section);activationView.classList.add('hidden');catalogView.classList.remove('hidden');$('pageName').textContent=section;$('catalogTitle').textContent=section;$('catalogHint').textContent=entries.length?entries.length+' elementos cargados':'Esperando una lista asignada desde el administrador.';document.querySelectorAll('.nav-item[data-view]').forEach(x=>x.classList.toggle('active',({'Inicio':'home','Películas':'movies','Series':'series','TV en vivo':'live','Favoritos':'favorites'})[section]===x.dataset.view));renderCatalog();}
+function showActivation(){loadingView.classList.add('hidden');catalogView.classList.add('hidden');activationView.classList.remove('hidden');$('pageName').textContent='Activación';localStorage.setItem('cm_last_section','Activación');}
+function showInitialLoading(title='Preparando tu biblioteca',detail='Estamos validando tu dispositivo y preparando el catálogo asignado.'){activationView.classList.add('hidden');catalogView.classList.add('hidden');loadingView.classList.remove('hidden');$('pageName').textContent='Preparando';$('loadingTitle').textContent=title;$('loadingDetail').textContent=detail;$('progressBar').style.width='0%';$('progressTrack').classList.add('is-indeterminate');$('progressPercent').textContent='—';$('progressStatus').textContent='Conectando con CodeMaster TV...';}
+function updateInitialProgress(percent,status,detail){if(detail)$('loadingDetail').textContent=detail;$('progressStatus').textContent=status;const bar=$('progressBar'),track=$('progressTrack'),label=$('progressPercent');if(Number.isFinite(percent)){const safe=Math.max(0,Math.min(100,percent));track.classList.remove('is-indeterminate');bar.style.width=safe+'%';label.textContent=Math.round(safe)+'%';}else{track.classList.add('is-indeterminate');label.textContent='';}}
+function showCatalog(section='Inicio'){loadingView.classList.add('hidden');activeSection=section;localStorage.setItem('cm_last_section',section);activationView.classList.add('hidden');catalogView.classList.remove('hidden');$('pageName').textContent=section;$('catalogTitle').textContent=section;$('catalogHint').textContent=entries.length?entries.length+' elementos cargados':'Esperando una lista asignada desde el administrador.';document.querySelectorAll('.nav-item[data-view]').forEach(x=>x.classList.toggle('active',({'Inicio':'home','Películas':'movies','Series':'series','TV en vivo':'live','Favoritos':'favorites'})[section]===x.dataset.view));renderCatalog();}
 function normalizeUrl(url){try{const u=new URL(url);return ['http:','https:'].includes(u.protocol)?u.href:null;}catch{return null;}}
 const CATALOG_PAGE_SIZE=50;
 let filteredCatalogItems=[];
@@ -92,16 +95,26 @@ $('playerModal').addEventListener('click',e=>{if(e.target===$('playerModal')){$(
 $('catalogSearch').addEventListener('input',()=>{clearTimeout(catalogSearchTimer);catalogSearchTimer=setTimeout(renderCatalog,180);});
 document.querySelectorAll('.nav-item[data-view]').forEach(button=>button.addEventListener('click',()=>{document.querySelectorAll('.nav-item[data-view]').forEach(x=>x.classList.remove('active'));button.classList.add('active');const view=button.dataset.view;showCatalog(view==='live'?'TV en vivo':view==='movies'?'Películas':view==='series'?'Series':view==='favorites'?'Favoritos':'Inicio');}));
 async function apiRequest(path,options={}){if(!apiBase)throw new Error('Falta configurar la dirección del servidor.');const response=await fetch(apiBase.replace(/\/$/,'')+path,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||'Error de conexión con el servidor');return data;}
+async function apiRequestWithProgress(path,options={},onProgress=()=>{}){
+ const response=await fetch(apiBase.replace(/\/$/,'')+path,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});
+ const total=Number(response.headers.get('Content-Length'))||0;
+ if(!response.ok){const errorData=await response.json().catch(()=>({}));throw new Error(errorData.error||'Error de conexión con el servidor');}
+ if(!response.body?.getReader){const data=await response.json();onProgress(95,'Catálogo recibido','Procesando y guardando tu biblioteca...');return data;}
+ const reader=response.body.getReader(),decoder=new TextDecoder();let text='';let loaded=0;
+ while(true){const part=await reader.read();if(part.done)break;loaded+=part.value.byteLength;text+=decoder.decode(part.value,{stream:true});if(total>0)onProgress(Math.min(95,Math.round(loaded/total*95)),'Descargando catálogo','Descargando los datos de tu lista autorizada...');else onProgress(null,'Descargando catálogo','El servidor no informó el tamaño total; la descarga continúa sin mostrar un porcentaje estimado.');}
+ text+=decoder.decode();onProgress(96,'Procesando catálogo','Descarga completa. Estamos organizando y guardando el contenido...');
+ try{return JSON.parse(text);}catch{throw new Error('El servidor devolvió una respuesta de catálogo no válida.');}
+}
 async function requestActivation(){
  const code=activationInput.value.trim().toUpperCase();if(!code){message.textContent='Escribe el código de activación para continuar.';activationInput.focus();return;}
  if(!apiBase){message.textContent='La API de licencias aún no está configurada. No se activará el equipo sin validación del servidor.';return;}
- try{message.textContent='Comprobando código...';const result=await apiRequest('/api/app/activate',{method:'POST',body:JSON.stringify({code,device:deviceInfo})});if(!result.token)throw new Error('El servidor no devolvió una autorización válida.');localStorage.setItem('cm_device_token',result.token);message.textContent='Dispositivo autorizado. Cargando tu biblioteca...';await syncFromServer();showCatalog('Inicio');}
- catch(error){message.textContent=error.message;}
+ try{showInitialLoading('Validando tu dispositivo','Comprobando el código y preparando la descarga inicial del catálogo.');updateInitialProgress(0,'Validando código','Conectando de forma segura con el servidor...');const result=await apiRequest('/api/app/activate',{method:'POST',body:JSON.stringify({code,device:deviceInfo})});if(!result.token)throw new Error('El servidor no devolvió una autorización válida.');localStorage.setItem('cm_device_token',result.token);$('loadingTitle').textContent='Descargando tu biblioteca';await syncFromServer({initialLoad:true});updateInitialProgress(100,'Biblioteca lista','Catálogo descargado, organizado y guardado en este dispositivo.');showCatalog('Inicio');}
+ catch(error){showActivation();message.textContent=error.message;}
 }
-async function syncFromServer(){
+async function syncFromServer({initialLoad=false}={}){
  const token=localStorage.getItem('cm_device_token');if(!token)throw new Error('Este dispositivo todavía no está activado.');
  const headers={Authorization:'Bearer '+token};if(catalogRevision)headers['X-Cached-Revision']=catalogRevision;
- const result=await apiRequest('/api/app/sync',{headers});
+ const result=initialLoad?await apiRequestWithProgress('/api/app/sync',{headers},(percent,status,detail)=>updateInitialProgress(percent,status,detail)):await apiRequest('/api/app/sync',{headers});
  if(result.status!=='active'){
   sessionAuthorized=false;localStorage.removeItem('cm_device_token');localStorage.removeItem(CATALOG_CACHE_KEY);localStorage.removeItem('cm_catalog_revision');entries=[];
   throw new Error('La licencia no está activa. Contacta al administrador.');
@@ -111,9 +124,11 @@ async function syncFromServer(){
   entries=result.items.map((x,i)=>({...x,id:i,url:normalizeUrl(x.url)})).filter(x=>x.url);
   catalogRevision=String(result.revision||result.version||'');
   localStorage.setItem(CATALOG_CACHE_KEY,JSON.stringify({items:entries,revision:catalogRevision,savedAt:Date.now()}));
+  if(initialLoad)updateInitialProgress(99,'Guardando biblioteca','Catálogo organizado y guardándose en el almacenamiento local...');
   if(catalogRevision)localStorage.setItem('cm_catalog_revision',catalogRevision);
  }
  sessionAuthorized=true;
+ if(initialLoad)updateInitialProgress(100,'Biblioteca lista','Catálogo descargado, organizado y guardado en este dispositivo.');
  $('catalogHint').textContent=entries.length+' elementos disponibles · autorización verificada';
  renderCatalog();return result;
 }
@@ -133,8 +148,8 @@ async function initialize(){
     const last=localStorage.getItem('cm_last_section');
     showCatalog(['Inicio','Películas','Series','TV en vivo','Favoritos'].includes(last)?last:'Inicio');
     $('catalogHint').textContent='Catálogo guardado · comprobando autorización…';
-   }else{showActivation();}
-   await syncFromServer();
+   }else{showInitialLoading('Preparando tu biblioteca','No hay un catálogo guardado. Descargando la lista asignada por el administrador.');}
+   await syncFromServer({initialLoad:!cached});
    if(catalogView.classList.contains('hidden'))showCatalog('Inicio');
   }catch(error){
    if(localStorage.getItem('cm_device_token')){
